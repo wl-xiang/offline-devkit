@@ -1,0 +1,414 @@
+name: Zed Remote Server Download
+
+on:
+  workflow_dispatch:
+    inputs:
+      zed_version:
+        description: 'Zed GA 版本号（仅支持 GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）。留空则自动使用最新 stable GA release。'
+        type: string
+        required: false
+        default: ''
+      platform:
+        description: '远程服务器二进制目标架构'
+        type: choice
+        required: true
+        default: 'aarch64'
+        options:
+          - 'aarch64'
+          - 'x86_64'
+      add_extra_suffix:
+        description: '是否在最终文件名中追加完整后缀（+stable.<build>.<commit_sha>）'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  zed-remote-server-download:
+    name: Download & rename zed-remote-server (${{ inputs.platform }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+          PLATFORM: ${{ inputs.platform }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Zed remote server download summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| zed_version | \`$ZED_VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+            echo "| add_extra_suffix | \`$ADD_EXTRA_SUFFIX\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+        run: |
+          set -euo pipefail
+
+          API_BASE='https://api.github.com/repos/zed-industries/zed'
+          RELEASE_JSON="$RUNNER_TEMP/zed_release.json"
+          META_FILE="$RUNNER_TEMP/zed_release_meta.md"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          # 查询 release JSON，输出 HTTP 状态码（不使用 -f，以便区分 404 与网络错误）
+          api_json() {
+            local code
+            code="$(curl -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_BASE/$1")" || code='000'
+            printf '%s' "$code"
+          }
+
+          auto='false'
+          if [ -z "${ZED_VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'zed_version 为空，自动获取最新 GA（stable）release ...'
+            code="$(api_json 'releases/latest')"
+            case "$code" in
+              200) ;;
+              404) fail 'zed-industries/zed 不存在任何 GA release（releases/latest 返回 404）。' ;;
+              *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
+            esac
+          else
+            version="$(printf '%s' "$ZED_VERSION_INPUT" | tr -d '[:space:]')"
+            version="${version#v}"
+            version="${version#V}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 zed_version：\`$ZED_VERSION_INPUT\`。仅支持 GitHub Release 页面中的 GA 版本号（如 \`1.30.2\` 或 \`v1.30.2\`），不支持 prerelease/draft。"
+            fi
+            tag="v$version"
+            echo "查询 release $tag ..."
+            code="$(api_json "releases/tags/$tag")"
+            case "$code" in
+              200) ;;
+              404) fail "Release \`$tag\` 不存在。请到 https://github.com/zed-industries/zed/releases 检查版本号（仅支持 GA 版本）。" ;;
+              *)   fail "查询 release \`$tag\` 失败（HTTP $code）。" ;;
+            esac
+          fi
+
+          jq -e '.draft == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 draft，不支持。仅支持 GA 版本。'
+          jq -e '.prerelease == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 prerelease，不是 GA 版本，不支持。'
+
+          tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+          semver="${tag#v}"
+          if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            fail "release tag \`$tag\` 不符合 v<semver> 格式，无法解析语义化版本。"
+          fi
+
+          # 保存 release 元数据（name + body），供后续 BUILD_NUMBER / COMMIT_SHA 解析兜底
+          {
+            jq -r '.name // ""' "$RELEASE_JSON"
+            echo
+            jq -r '.body // ""' "$RELEASE_JSON"
+          } > "$META_FILE"
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- Release tag：\`$tag\`"
+            echo "- 自动选择最新 GA 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Locate target asset
+        id: asset
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_JSON="$RUNNER_TEMP/zed_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          asset_name="zed-remote-server-linux-$PLATFORM.gz"
+          url="$(jq -r --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+
+          if [ -z "$url" ]; then
+            available="$(jq -r '.assets[].name' "$RELEASE_JSON" | sed 's/^/  - /')"
+            fail "目标 asset \`$asset_name\` 不在该 release 的 assets 中。
+          该 release 可用的 assets：
+          $available"
+          fi
+
+          echo "找到目标 asset：$asset_name"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Download and extract
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          mkdir -p work
+          echo "下载 $ASSET_URL"
+          # 不带 Authorization：browser_download_url 会 302 到带签名的
+          # objects.githubusercontent.com，附带认证头反而可能破坏签名校验
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME" "$ASSET_URL"; then
+            fail "下载 asset \`$ASSET_NAME\` 失败（curl 退出码 $?）。"
+          fi
+
+          if ! gunzip -f "work/$ASSET_NAME"; then
+            fail "解压 \`$ASSET_NAME\` 失败（不是有效的 gzip 文件或文件损坏）。"
+          fi
+
+          binary="work/zed-remote-server-linux-$PLATFORM"
+          chmod +x "$binary"
+          ls -l "$binary"
+          file "$binary" || true
+
+      - name: Parse build info
+        id: buildinfo
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+        run: |
+          set -euo pipefail
+
+          BINARY="work/zed-remote-server-linux-$PLATFORM"
+          META_FILE="$RUNNER_TEMP/zed_release_meta.md"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          pattern='[0-9]+\.[0-9]+\.[0-9]+\+stable\.[0-9]+\.[0-9a-f]{40}'
+          full_version=''
+          source=''
+
+          # 1) 首选来源：运行二进制自身的 version 子命令。
+          #    Zed 客户端就是用二进制自报的版本串来匹配 ~/.zed_server/ 下的文件名，
+          #    这是与客户端行为最一致、最可信的来源。
+          #    runner 架构可能与目标架构不同（如下载 aarch64），必要时借助 qemu-user-static 执行。
+          set +e
+          version_out="$("$BINARY" version 2>&1)"
+          run_rc=$?
+          if [ "$run_rc" -ne 0 ]; then
+            qemu=''
+            for q in "qemu-$PLATFORM-static" "qemu-$PLATFORM"; do
+              if command -v "$q" >/dev/null 2>&1; then
+                qemu="$q"
+                break
+              fi
+            done
+            if [ -n "$qemu" ]; then
+              version_out="$("$qemu" "$BINARY" version 2>&1)"
+              run_rc=$?
+            fi
+          fi
+          set -e
+
+          if [ "$run_rc" -eq 0 ]; then
+            full_version="$(printf '%s\n' "$version_out" | grep -oE "$pattern" | head -n1 || true)"
+            if [ -n "$full_version" ]; then
+              source='远程服务器二进制的 version 输出'
+            fi
+          fi
+
+          # 2) 兜底来源：release 元数据（name/body）
+          if [ -z "$full_version" ]; then
+            full_version="$(grep -ohE "$pattern" "$META_FILE" | head -n1 || true)"
+            if [ -n "$full_version" ]; then
+              source='release 元数据（name/body）'
+            fi
+          fi
+
+          if [ -z "$full_version" ]; then
+            fail "无法可靠解析 BUILD_NUMBER / COMMIT_SHA：
+          - 二进制 \`version\` 子命令执行失败或输出中没有形如 \`<semver>+stable.<build>.<sha>\` 的完整版本后缀（跨架构且无 qemu-user-static 时可能发生）；
+          - release 元数据（name/body）中也没有匹配该完整后缀的内容。
+          按要求不得猜测或生成不可靠的文件名，因此终止。"
+          fi
+
+          # 校验解析出的语义化版本与 release tag 一致，否则文件名不可靠
+          parsed_semver="${full_version%%+*}"
+          if [ "$parsed_semver" != "$SEMVER" ]; then
+            fail "解析出的版本号（$parsed_semver）与 release tag（$TAG → $SEMVER）不一致，无法可靠生成 Zed 客户端期望的文件名，终止。"
+          fi
+
+          build_number="${full_version#*+stable.}"
+          build_number="${build_number%%.*}"
+          commit_sha="${full_version##*.}"
+
+          echo "解析来源：$source"
+          echo "完整版本串：$full_version"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
+          echo "full_version=$full_version" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+
+      - name: Rename binary
+        id: rename
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          FULL_VERSION: ${{ steps.buildinfo.outputs.full_version }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          binary="work/zed-remote-server-linux-$PLATFORM"
+          if [ "$ADD_EXTRA_SUFFIX" = 'true' ]; then
+            final_name="zed-remote-server-stable-$FULL_VERSION"
+          else
+            final_name="zed-remote-server-stable-$SEMVER"
+          fi
+
+          mv "$binary" "work/$final_name"
+          chmod +x "work/$final_name"
+          if [ ! -x "work/$final_name" ]; then
+            fail "重命名后的文件 \`$final_name\` 不具备可执行权限。"
+          fi
+
+          mkdir -p dist
+          mv "work/$final_name" "dist/$final_name"
+          echo "最终文件：dist/$final_name"
+          ls -l dist/
+
+          echo "final_name=$final_name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zed-remote-server-${{ inputs.platform }}-${{ steps.release.outputs.semver }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          PLATFORM: ${{ inputs.platform }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          DOWNLOAD_URL: ${{ steps.asset.outputs.url }}
+          BUILD_NUMBER: ${{ steps.buildinfo.outputs.build_number }}
+          COMMIT_SHA: ${{ steps.buildinfo.outputs.commit_sha }}
+          PARSE_SOURCE: ${{ steps.buildinfo.outputs.source }}
+          FINAL_NAME: ${{ steps.rename.outputs.final_name }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 GA release）' ;;
+            false) auto_desc='否（使用输入的 zed_version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          if [ -n "$SEMVER" ]; then
+            artifact_name="zed-remote-server-$PLATFORM-$SEMVER"
+          else
+            artifact_name=''
+          fi
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 GA 版本" "$auto_desc"
+            row "实际解析到的 release tag" "$TAG"
+            row "目标 asset 名称" "$ASSET_NAME"
+            row "下载 URL" "$DOWNLOAD_URL"
+            echo "| RELEASE_CHANNEL | \`stable\` |"
+            row "SEMANTIC_VERSION" "$SEMVER"
+            echo "| CHANNEL_INFO | \`stable\` |"
+            row "BUILD_NUMBER" "$BUILD_NUMBER"
+            row "COMMIT_SHA" "$COMMIT_SHA"
+            row "解析来源" "$PARSE_SOURCE"
+            row "最终文件名" "$FINAL_NAME"
+            row "产物名称" "$artifact_name"
+            row "add_extra_suffix" "$ADD_EXTRA_SUFFIX"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "**✅ 状态：成功。** 下载 artifact 后，将其中已重命名的二进制放到远程主机 \`~/.zed_server/\` 目录即可（Zed 客户端会跳过自动下载）。"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
