@@ -3,8 +3,9 @@
 #
 # 用途：与 install.sh 同目录分发（bundle zip 解压后的 downloads/ 目录），
 # 一键清理本 devcontainer 的容器与镜像：
-#   1. 先尝试在项目根（脚本所在目录的上一级）执行 docker compose down——
-#      成功则容器已全部停止并移除，无需再手动 stop / rm；
+#   1. 先动态检测本机 compose 命令（优先 docker compose v2 插件，其次
+#      docker-compose v1 独立版），再在项目根（脚本所在目录的上一级）执行
+#      compose down——成功则容器已全部停止并移除，无需再手动 stop / rm；
 #      compose 不可用或失败时，按 images.txt 逐镜像查找并停止/删除其容器；
 #   2. 按 images.txt 逐个 docker rmi 删除镜像（本机不存在的自动跳过）。
 #
@@ -29,8 +30,9 @@ usage() {
 
 一键清理本 devcontainer 的容器与镜像（脚本与 images.txt / install.sh 同目录，
 位于项目根的 downloads/ 下）：
-  1. 先尝试在项目根执行 docker compose down（成功则容器已停止并移除）；
-     失败时按 images.txt 逐镜像 stop / rm 其容器；
+  1. 动态检测本机 compose 命令（优先 docker compose v2 插件，其次
+     docker-compose v1 独立版），在项目根执行 compose down（成功则容器已
+     停止并移除）；失败时按 images.txt 逐镜像 stop / rm 其容器；
   2. 按 images.txt 逐个 docker rmi 删除镜像（本机不存在的自动跳过）。
 
 选项:
@@ -70,17 +72,28 @@ fi
 ROOT_ABS=$(cd "$ROOT" && pwd -P)
 compose_down_done=0
 if [ -f "$ROOT_ABS/docker/docker-compose.yml" ]; then
-    echo "== 尝试 docker compose down（项目根: $ROOT_ABS）=="
-    if (cd "$ROOT_ABS" && docker compose down); then
-        compose_down_done=1
-    elif (cd "$ROOT_ABS" && docker compose -f docker/docker-compose.yml down); then
-        compose_down_done=1
-    elif (cd "$ROOT_ABS" && docker-compose down); then
-        compose_down_done=1
-    elif (cd "$ROOT_ABS" && docker-compose -f docker/docker-compose.yml down); then
-        compose_down_done=1
+    # 动态检测本机 compose 命令：优先 docker compose（v2 插件），其次
+    # docker-compose（v1 独立版）；两者都不可用时跳过 compose down
+    compose_cmd=""
+    if docker compose version >/dev/null 2>&1; then
+        compose_cmd="docker compose"
+        echo "== 检测到 compose 命令: docker compose（v2 插件）=="
+    elif command -v docker-compose >/dev/null 2>&1; then
+        compose_cmd="docker-compose"
+        echo "== 检测到 compose 命令: docker-compose（v1 独立版）=="
     else
-        echo "  compose down 失败（服务未启动 / compose 不可用），改为按镜像清理容器"
+        echo "未检测到 docker compose / docker-compose，跳过 compose down，直接按镜像清理容器"
+    fi
+    if [ -n "$compose_cmd" ]; then
+        # shellcheck disable=SC2086
+        echo "== 尝试 $compose_cmd down（项目根: $ROOT_ABS）=="
+        if (cd "$ROOT_ABS" && $compose_cmd down); then
+            compose_down_done=1
+        elif (cd "$ROOT_ABS" && $compose_cmd -f docker/docker-compose.yml down); then
+            compose_down_done=1
+        else
+            echo "  compose down 失败（服务未启动 / compose 配置异常），改为按镜像清理容器"
+        fi
     fi
 else
     echo "未找到 $ROOT_ABS/docker/docker-compose.yml，跳过 compose down，直接按镜像清理容器"

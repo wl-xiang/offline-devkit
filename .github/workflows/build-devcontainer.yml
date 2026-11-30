@@ -427,7 +427,8 @@ jobs:
             || { echo "::error::src 包缺少 Dockerfile.addon"; exit 1; }
           grep -q 'devcontainer-src/build.sh$' /tmp/src_tgz.list \
             || { echo "::error::src 包缺少 build.sh"; exit 1; }
-          # bundle 清理脚本 clean.sh 与镜像清单 images.txt（与 install.sh 同级分发）
+          # bundle 清理脚本 clean.sh、自检脚本 check.sh 与镜像清单 images.txt
+          # （与 install.sh 同级分发）
           if [ -n "${{ steps.build.outputs.clean_sh }}" ]; then
             test -s "${{ steps.build.outputs.clean_sh }}" \
               || { echo "::error::clean.sh 未生成"; exit 1; }
@@ -435,8 +436,13 @@ jobs:
               || { echo "::error::clean.sh 语法错误"; exit 1; }
             grep -q 'images.txt' "${{ steps.build.outputs.clean_sh }}" \
               || { echo "::error::clean.sh 未读取 images.txt 镜像清单"; exit 1; }
-            grep -q 'docker compose down' "${{ steps.build.outputs.clean_sh }}" \
-              || { echo "::error::clean.sh 缺少 docker compose down 尝试"; exit 1; }
+            # compose 动态检测：优先 docker compose v2 插件，其次 docker-compose v1
+            grep -q 'docker compose version' "${{ steps.build.outputs.clean_sh }}" \
+              || { echo "::error::clean.sh 缺少 docker compose v2 动态检测"; exit 1; }
+            grep -q 'command -v docker-compose' "${{ steps.build.outputs.clean_sh }}" \
+              || { echo "::error::clean.sh 缺少 docker-compose v1 动态检测"; exit 1; }
+            grep -q 'compose_cmd down' "${{ steps.build.outputs.clean_sh }}" \
+              || { echo "::error::clean.sh 缺少按检测结果的 compose down"; exit 1; }
             grep -q 'docker rmi' "${{ steps.build.outputs.clean_sh }}" \
               || { echo "::error::clean.sh 缺少 docker rmi 镜像删除"; exit 1; }
             grep -q 'ancestor=' "${{ steps.build.outputs.clean_sh }}" \
@@ -444,6 +450,24 @@ jobs:
             sha256sum "${{ steps.build.outputs.clean_sh }}"
           else
             echo "::error::clean.sh 未生成"
+            exit 1
+          fi
+          if [ -n "${{ steps.build.outputs.check_sh }}" ]; then
+            test -s "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 未生成"; exit 1; }
+            bash -n "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 语法错误"; exit 1; }
+            grep -q 'images.txt' "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 未读取 images.txt 镜像清单"; exit 1; }
+            grep -q 'docker image inspect' "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 缺少 docker image inspect 导入检查"; exit 1; }
+            grep -q 'MISS' "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 缺少未导入（MISS）结果输出"; exit 1; }
+            grep -q 'docker load' "${{ steps.build.outputs.check_sh }}" \
+              || { echo "::error::check.sh 缺少 docker load 导入提示"; exit 1; }
+            sha256sum "${{ steps.build.outputs.check_sh }}"
+          else
+            echo "::error::check.sh 未生成"
             exit 1
           fi
           if [ -n "${{ steps.build.outputs.images_txt }}" ]; then
@@ -1028,13 +1052,14 @@ jobs:
           grep -q -- '--load-target' "$README_HTML" \
             || { echo "::error::readme.html 缺少 --load-target 用法说明"; exit 1; }
 
-      # 安装/清理脚本：构建时已 chmod 755，此处显式再确认一次
+      # 安装/清理/自检脚本：构建时已 chmod 755，此处显式再确认一次
       # （注：artifact zip 解压后可能丢失 +x，文档统一引导用户 bash install.sh /
-      #  bash clean.sh 调用）
-      - name: Make install.sh / clean.sh executable
+      #  bash clean.sh / bash check.sh 调用）
+      - name: Make install.sh / clean.sh / check.sh executable
         run: |
           chmod +x "${{ steps.build.outputs.install_sh }}"
           chmod +x "${{ steps.build.outputs.clean_sh }}"
+          chmod +x "${{ steps.build.outputs.check_sh }}"
 
       # Artifacts 只能是 zip 封装：设 compression-level 0 让 zip 只做存储，
       # 避免 tgz 再被 zip 二次压缩。唯一产物
@@ -1042,7 +1067,7 @@ jobs:
       # zip 内含镜像归档 tgz、src tgz、install.sh、readme.html、
       # devcontainer.json 与（css_framework_install=*_pack_in_artifact 模式下的）
       # <框架标签>-<version>.tgz（bootstrap-*.tgz / tailwindcss-browser-*.tgz）
-      - name: Upload bundle artifact (docker images tgz + src tgz + install.sh + clean.sh + images.txt + readme.html + devcontainer.json + optional frontend framework tgz)
+      - name: Upload bundle artifact (docker images tgz + src tgz + install.sh + clean.sh + check.sh + images.txt + readme.html + devcontainer.json + optional frontend framework tgz)
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.build.outputs.bundle_name }}
@@ -1051,6 +1076,7 @@ jobs:
             ${{ steps.build.outputs.src_tgz }}
             ${{ steps.build.outputs.install_sh }}
             ${{ steps.build.outputs.clean_sh }}
+            ${{ steps.build.outputs.check_sh }}
             ${{ steps.build.outputs.images_txt }}
             ${{ steps.build.outputs.readme_html }}
             ${{ steps.build.outputs.devcontainer_json }}

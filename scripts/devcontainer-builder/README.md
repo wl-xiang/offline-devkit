@@ -67,8 +67,11 @@ scripts/devcontainer-builder/
     │                              #  （deps 不再默认安装）
     ├── AGENTS.md.tmpl             # 项目根 AGENTS.md：AI Agent 使用约定（完全离线开发）
     ├── clean.sh.tmpl              # bundle 清理脚本（zip 顶层与 install.sh 同级分发，不装入项目：
+    │                              #  动态检测 compose（docker compose 优先，docker-compose 兜底）后
     │                              #  compose down + 按 images.txt 删容器/镜像）
-    ├── images.txt.tmpl            # 镜像清单（clean.sh 清理用，zip 顶层分发）
+    ├── check.sh.tmpl              # bundle 自检脚本（zip 顶层与 install.sh 同级分发，不装入项目：
+    │                              #  按 images.txt 逐镜像检查本机导入情况，全部导入 exit 0）
+    ├── images.txt.tmpl            # 镜像清单（clean.sh 清理 / check.sh 自检用，zip 顶层分发）
     ├── Dockerfile.addon.tmpl      # 离线补装：基于现有镜像生成 addon 阶段（wheels 进 /tmp 同层删；
     │                              #  install.sh 安装到 docker/Dockerfile.addon）
     ├── build.sh.tmpl              # 离线补装入口（安装到 docker/，docker build docker/Dockerfile.addon）
@@ -180,11 +183,17 @@ manylinux 平台标签 + `--python-version` 交叉下载 + 镜像源），但**�
   install.sh 会检测 compose 命令：仅有 `docker-compose`（v1）时把 Makefile 的
   `COMPOSE` 改为 `docker-compose`；两者都没有时保持默认并输出红色警告。
 - **clean.sh + images.txt（bundle 清理）**：zip 顶层与 install.sh 同级分发的
-  `clean.sh` 先在项目根尝试 `docker compose down`（成功则容器已全部停止并
-  移除；compose 文件在 docker/ 时按 `-f docker/docker-compose.yml` 重试，
-  v1 `docker-compose` 亦兼容），失败则按 `images.txt` 逐镜像 stop/rm 其容器，
-  再按 `images.txt` 逐个 `docker rmi -f`（本机不存在的自动跳过）；脚本预置
-  可执行位（workflow Verify 校验语法与关键逻辑）。
+  `clean.sh` 先动态检测本机 compose 命令（`docker compose` v2 插件优先，
+  其次 v1 `docker-compose`，两者都不可用则跳过），再在项目根执行
+  `compose down`（成功则容器已全部停止并移除；compose 文件在 docker/ 时按
+  `-f docker/docker-compose.yml` 重试），失败则按 `images.txt` 逐镜像
+  stop/rm 其容器，再按 `images.txt` 逐个 `docker rmi -f`（本机不存在的自动
+  跳过）；脚本预置可执行位（workflow Verify 校验语法与关键逻辑）。
+- **check.sh（bundle 镜像导入自检）**：zip 顶层与 install.sh 同级分发的
+  `check.sh` 按 `images.txt` 逐镜像 `docker image inspect`，已导入（OK）
+  显示镜像 ID / 架构 / 大小（与本机架构不符时给出行内警告），未导入（MISS）
+  提示 `docker load -i` 导入方法；全部导入时退出码 0、有缺失时 1，可用于
+  脚本判断。
 - **clean-images.sh（make clean）**：安装到项目根 `scripts/` 的
   `scripts/clean-images.sh` 从 `<根>/docker/docker-compose.yml`（按脚本目录
   上一级再进 docker/ 解析）的 services 声明中提取 `image:` 值（app / dev /

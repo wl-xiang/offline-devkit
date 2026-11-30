@@ -45,6 +45,7 @@ def build_markdown(p, results):
     readme_html = results.get("readme_html")
     devcontainer_json = results.get("devcontainer_json")
     clean_sh = results.get("clean_sh")
+    check_sh = results.get("check_sh")
     images_txt = results.get("images_txt")
     framework_tgz = results.get("framework_tgz")
     skipped_docker = results.get("skipped_docker", False)
@@ -249,9 +250,15 @@ def build_markdown(p, results):
             "删除容器/镜像，与 install.sh 同目录使用） "
             f"| {human_size(clean_sh.stat().st_size)} | `{sha256_of(clean_sh)}` |"
         )
+    if check_sh:
+        out.append(
+            f"| {check_sh.name}（镜像导入自检脚本：按 images.txt 逐镜像检查"
+            "本机导入情况，与 install.sh 同目录使用） "
+            f"| {human_size(check_sh.stat().st_size)} | `{sha256_of(check_sh)}` |"
+        )
     if images_txt:
         out.append(
-            f"| {images_txt.name}（镜像清单，clean.sh 清理用） "
+            f"| {images_txt.name}（镜像清单，clean.sh 清理 / check.sh 自检用） "
             f"| {human_size(images_txt.stat().st_size)} | `{sha256_of(images_txt)}` |"
         )
     if framework_tgz:
@@ -473,6 +480,9 @@ def emit(p, results):
         clean_sh = results.get("clean_sh")
         if clean_sh:
             entries.append(("clean_sh", str(clean_sh)))
+        check_sh = results.get("check_sh")
+        if check_sh:
+            entries.append(("check_sh", str(check_sh)))
         images_txt = results.get("images_txt")
         if images_txt:
             entries.append(("images_txt", str(images_txt)))
