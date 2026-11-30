@@ -359,7 +359,7 @@
           <div class="codebar"><span class="code-label">downloads/ · 等价一键默认</span><button class="copy-btn" type="button" aria-label="复制命令">复制</button></div>
           <pre><code>bash install.sh -d</code></pre>
         </div>
-        <p class="muted"><code>-d</code> / <code>--default</code> 固定项目根为 <code>../</code>（自动导入镜像），应用源码放入 <code>../{{APP_DIR}}/</code>（febe_separation 布局为 <code>../api/</code> + <code>../web/</code>）。prod+dev 镜像模式下可用 <code>--load-target &lt;dev|prod|app|all&gt;</code> 只导入指定镜像（<code>dev</code>=仅 dev 镜像、<code>prod</code>/<code>app</code>=仅 prod 镜像、<code>all</code>=全部，默认；sidecar 镜像 nginx/postgres/mysql/mongo 在任何 target 下都会导入）。</p>
+        <p class="muted"><code>-d</code> / <code>--default</code> 自动导入镜像；未指定路径时项目根为 <code>../</code>，应用源码放入 <code>../{{APP_DIR}}/</code>（febe_separation 布局为 <code>../api/</code> + <code>../web/</code>）；若同时给出路径（如 <code>bash install.sh -d /path/to/project-root</code>），则以该路径作为项目根。prod+dev 镜像模式下可用 <code>--load-target &lt;dev|prod|app|all&gt;</code> 只导入指定镜像（<code>dev</code>=仅 dev 镜像、<code>prod</code>/<code>app</code>=仅 prod 镜像、<code>all</code>=全部，默认；sidecar 镜像 nginx/postgres/mysql/mongo 在任何 target 下都会导入）。</p>
       </div>
 
       <div class="step">

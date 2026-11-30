@@ -72,7 +72,8 @@ CPU 架构与上表平台一致。
 # 1. 导入镜像 + 安装（在 downloads/ 中执行，参数 ../ 即项目根目录）
 #    --load 会在安装开始前自动 docker load 同目录的镜像归档（一步到位）
 bash install.sh --load ../
-#    （一键默认写法：bash install.sh -d —— 项目根固定为 ../，源码放入 ../{{APP_DIR}}/）
+#    （一键默认写法：bash install.sh -d —— 未传路径时项目根为 ../，源码放入 ../{{APP_DIR}}/；
+#      也可 bash install.sh -d <项目根> 指定安装路径）
 #    （等价的两步写法：
 #      cd downloads && docker load -i devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz
 #      bash install.sh ../

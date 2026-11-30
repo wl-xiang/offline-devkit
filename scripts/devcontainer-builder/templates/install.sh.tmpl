@@ -16,8 +16,10 @@
 #                                                  # prod；sidecar 镜像仍会导入）
 #   bash install.sh --load-only --load-target prod # 只导入 prod 镜像（不导入 dev）
 #   bash install.sh -d | --default                 # 一键默认安装：自动启用 --load，
-#                                                  # 无需传路径，项目根固定为 ../，
-#                                                  # 应用源码放入 ../{{APP_DIR}}/
+#                                                  # 未传路径时项目根为 ../，应用源码
+#                                                  # 放入 ../{{APP_DIR}}/
+#   bash install.sh -d /path/to/project-root       # 一键默认安装到指定项目根
+#                                                  # （显式路径优先于默认的 ../）
 #   bash install.sh -h | --help                    # 查看用法、选项与退出码
 # （Artifact 的 zip 解压后可能丢失可执行权限，统一用 `bash install.sh` 调用）
 #
@@ -96,9 +98,9 @@ ${C_BOLD}参数:${C_RESET}
                         挂载为 /app）。
 
 ${C_BOLD}选项:${C_RESET}
-  -d, --default         默认安装：自动启用 --load，且无需指定 INSTALL_PATH，
-                        项目根固定为 ../，应用源码放入 ../{{APP_DIR}}/。该选项为
-                        顶级覆盖：忽略同时给出的 INSTALL_PATH 及其它相关自定义设置。
+  -d, --default         默认安装：自动启用 --load。未指定 INSTALL_PATH 时项目根
+                        为 ../，应用源码放入 ../{{APP_DIR}}/；若同时给出了
+                        INSTALL_PATH，则以该路径作为项目根（显式路径优先）。
   --load                安装开始前自动在脚本所在目录查找
                         devcontainer-docker-images_*.tgz 并执行 docker load
                         （等效于手动 docker load -i 该归档）。
@@ -131,6 +133,7 @@ ${C_BOLD}示例:${C_RESET}
   bash install.sh --load-only --load-target prod
                                    # 只导入 prod 镜像（部署用），不做安装
   bash install.sh -d               # 一键默认：自动导入镜像，安装到 ../（源码在 ../{{APP_DIR}}/）
+  bash install.sh -d ../myproj     # 一键默认，但安装到指定项目根 ../myproj
   bash install.sh -d --no-load     # 一键默认安装，但跳过镜像导入
   bash install.sh -h               # 查看本帮助
 
@@ -319,18 +322,24 @@ if [ "$LOAD_ONLY" = "1" ]; then
 fi
 
 if [ "$DEFAULT_MODE" = "1" ]; then
-    # -d/--default 为顶级覆盖：强制自动导入镜像，并固定项目根为 ../（与 CWD
-    # 相对），应用源码放入 ../{{APP_DIR}}/（compose 默认把 ./{{APP_DIR}}/ 挂载为
-    # /app），忽略用户给出的路径与相关选项；显式 --no-load 时跳过镜像导入。
+    # -d/--default：自动启用镜像导入。未给出 INSTALL_PATH 时项目根为 ../（与
+    # CWD 相对），应用源码放入 <项目根>/{{APP_DIR}}/（compose 默认把
+    # ./{{APP_DIR}}/ 挂载为 /app）；若同时给出 INSTALL_PATH，则以用户最后指定
+    # 的路径为准（显式路径优先于默认 ../）；显式 --no-load 时跳过镜像导入。
     LOAD_IMAGES=1
     if [ "$NO_LOAD" = "1" ]; then
         LOAD_IMAGES=0
         note "-d/--default 已按 --no-load 跳过镜像导入"
     fi
-    if [ "$#" -gt 0 ]; then
-        note "-d/--default 已忽略自定义路径: $*（固定使用 ../ 作为项目根，源码目录 ../{{APP_DIR}}/）"
+    if [ "$#" -gt 1 ]; then
+        err "-d/--default 最多接受一个 INSTALL_PATH 参数: $*"
+        usage
     fi
-    INSTALL_PATH="../"
+    if [ "$#" -eq 1 ]; then
+        INSTALL_PATH=$1
+    else
+        INSTALL_PATH="../"
+    fi
 else
     [ "$#" -eq 1 ] || usage
     INSTALL_PATH=$1
