@@ -614,10 +614,19 @@ jobs:
           if [ ! -f work/cli/code ]; then
             fail "CLI tarball 解压后未找到 \`code\` 二进制。"
           fi
-          chmod +x work/cli/code
-          file work/cli/code || true
 
-          echo "cli_name=code-$COMMIT" >> "$GITHUB_OUTPUT"
+          # CLI tarball 内只有一个名为 code 的二进制；
+          # VS Code Remote-SSH 在服务器端使用 code-<commit> 这一文件名引导，
+          # 因此这里必须先重命名，后续组装才能按该名字拷入 dist。
+          cli_name="code-$COMMIT"
+          mv work/cli/code "work/cli/$cli_name"
+          chmod +x "work/cli/$cli_name"
+          if [ ! -x "work/cli/$cli_name" ]; then
+            fail "CLI 二进制 \`$cli_name\` 不具备可执行权限。"
+          fi
+          file "work/cli/$cli_name" || true
+
+          echo "cli_name=$cli_name" >> "$GITHUB_OUTPUT"
 
       - name: Assemble dist
         id: assemble
