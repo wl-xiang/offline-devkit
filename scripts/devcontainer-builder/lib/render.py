@@ -1190,8 +1190,20 @@ def render_clean_sh(p, out_file):
     return path
 
 
+def render_check_sh(p, out_file):
+    """渲染 bundle 自检脚本 check.sh 到 dist/（与 install.sh / clean.sh 同级分发，
+    按 images.txt 逐镜像检查本机导入情况）。"""
+    content = _sub(_load("check.sh.tmpl"), _base_mapping(p))
+    path = Path(out_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
 def render_images_txt(p):
-    """images.txt：本次 bundle 的镜像清单（clean.sh 按它停容器/删镜像）。"""
+    """images.txt：本次 bundle 的镜像清单（clean.sh 按它停容器/删镜像，
+    check.sh 按它检查镜像导入情况）。"""
     return _sub(_load("images.txt.tmpl"), {
         "TS": p.ts,
         "IMAGE_LIST_LINES": "\n".join(p.image_refs),

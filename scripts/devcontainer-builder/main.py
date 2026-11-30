@@ -15,7 +15,8 @@
     6. lib/summary.py 写 GITHUB_STEP_SUMMARY / GITHUB_OUTPUT，
        上传唯一 Artifact：<image_prefix>_devcontainer_<arch>_<ts>（zip，内含镜像归档
        tgz、src tgz、install.sh、clean.sh（一键清理，按 images.txt 删容器/镜像）、
-       images.txt、readme.html 与 devcontainer.json；
+       check.sh（按 images.txt 自检镜像导入情况）、images.txt、readme.html
+       与 devcontainer.json；
        css_framework_install=*_pack_in_artifact 时额外包含
        <框架标签>-<version>.tgz）
 
@@ -166,6 +167,10 @@ def main():
     # 不安装进项目，留在 downloads/ 供卸载/清理使用
     clean_sh = render_mod.render_clean_sh(p, REPO_ROOT / "dist" / "clean.sh")
     print(f"== 清理脚本: {clean_sh} ==")
+    # check.sh（镜像导入自检：按 images.txt 逐镜像 docker image inspect）：
+    # 与 install.sh / clean.sh 同级分发（zip 顶层），留在 downloads/ 供导入校验
+    check_sh = render_mod.render_check_sh(p, REPO_ROOT / "dist" / "check.sh")
+    print(f"== 自检脚本: {check_sh} ==")
     images_txt = REPO_ROOT / "dist" / "images.txt"
     images_txt.write_text(render_mod.render_images_txt(p), encoding="utf-8")
     print(f"== 镜像清单: {images_txt} ==")
@@ -196,6 +201,7 @@ def main():
         "images_tgz": images_tgz,
         "install_sh": install_sh,
         "clean_sh": clean_sh,
+        "check_sh": check_sh,
         "images_txt": images_txt,
         "readme_html": readme_html,
         "devcontainer_json": devcontainer_json,

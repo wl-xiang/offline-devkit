@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# 由 scripts/devcontainer-builder 生成（时间戳: {{TS}}，镜像 TAG: {{TAG}}），请勿手工编辑。
+#
+# 用途：与 install.sh 同目录分发（bundle zip 解压后的 downloads/ 目录），
+# 检查 images.txt 清单中的镜像在本机的导入情况：
+#   - 逐镜像 docker image inspect：已导入（OK）则显示镜像 ID / 架构 / 大小，
+#     未导入（MISS）则提示导入方法；
+#   - 全部导入时退出码为 0，有任何缺失时为 1（可用于脚本判断）。
+#
+# 用法（在 downloads/ 中执行，无需进入项目根）:
+#     bash check.sh          # 按 images.txt 逐镜像检查导入情况
+#     ./check.sh             # 保留可执行权限时可直接执行
+#     bash check.sh -h       # 查看帮助
+#
+# 说明:
+#   - 镜像未导入时，若当前目录存在镜像归档 devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz，
+#     可直接 docker load -i 导入（或执行 bash install.sh --load-only）；
+#   - 已导入但架构与目标平台（{{PLATFORM}}）不符时会在行尾给出警告提示。
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+IMAGES_FILE="$SCRIPT_DIR/images.txt"
+ARCHIVE_NAME="devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz"
+
+usage() {
+    cat <<'EOF'
+用法: bash check.sh [-h|--help]
+
+检查本 bundle 的镜像导入情况（脚本与 images.txt / install.sh 同目录，
+位于项目根的 downloads/ 下）：按 images.txt 逐镜像 docker image inspect，
+已导入（OK）显示镜像 ID / 架构 / 大小，未导入（MISS）提示导入方法；
+全部导入时退出码为 0，有任何缺失时为 1。
+
+选项:
+  -h, --help   显示本帮助并退出
+
+说明:
+  镜像未导入时可执行 docker load -i devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz
+  （归档在本目录时），或 bash install.sh --load-only。
+EOF
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    "") ;;
+    *) printf '错误: 未知参数: %s（用 -h 查看用法）\n' "$1" >&2; exit 2 ;;
+esac
+
+command -v docker >/dev/null 2>&1 \
+    || { printf '错误: 未检测到 docker 命令\n' >&2; exit 1; }
+[ -f "$IMAGES_FILE" ] \
+    || { printf '错误: 未找到镜像清单 %s（需与本脚本放在同一目录）\n' "$IMAGES_FILE" >&2; exit 1; }
+
+# 读取镜像清单（去重、忽略空行与注释）
+images=()
+while IFS= read -r img; do
+    [ -n "$img" ] || continue
+    case "$img" in '#'*) continue ;; esac
+    case " ${images[*]-} " in *" $img "*) continue ;; esac
+    images+=("$img")
+done < "$IMAGES_FILE"
+
+if [ "${#images[@]}" -eq 0 ]; then
+    printf '错误: %s 中没有镜像清单\n' "$IMAGES_FILE" >&2
+    exit 1
+fi
+
+# 本机 Docker 架构（arm64/x86_64 → 与镜像 inspect 的 Architecture 对应）
+host_arch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null || uname -m)
+case "$host_arch" in
+    x86_64) host_arch="amd64" ;;
+    aarch64) host_arch="arm64" ;;
+esac
+
+archive_note=""
+if [ -f "$SCRIPT_DIR/$ARCHIVE_NAME" ]; then
+    archive_note="（归档已在本目录，可 docker load -i $ARCHIVE_NAME）"
+fi
+
+echo "== 检查镜像导入情况（清单: $IMAGES_FILE，本机架构: $host_arch）=="
+imported=0
+missing=0
+for img in "${images[@]}"; do
+    if ! info=$(docker image inspect "$img" \
+        --format 'ID={{.ID}}  ARCH={{.Architecture}}  SIZE={{.Size}}' 2>/dev/null); then
+        printf '  MISS  %s   <-- 未导入%s\n' "$img" "$archive_note"
+        missing=$((missing + 1))
+        continue
+    fi
+    img_arch=$(printf '%s' "$info" | sed -n 's/.*ARCH=\([^ ]*\).*/\1/p')
+    size=$(printf '%s' "$info" | sed -n 's/.*SIZE=\([0-9]*\).*/\1/p')
+    size_human=$(awk -v b="$size" 'BEGIN {
+        if (b >= 1073741824) printf "%.2fGB", b / 1073741824;
+        else printf "%.1fMB", b / 1048576 }')
+    warn=""
+    if [ -n "$img_arch" ] && [ "$img_arch" != "$host_arch" ]; then
+        warn="   <-- 架构不符（镜像 $img_arch / 本机 $host_arch，目标平台 {{PLATFORM}}）"
+    fi
+    img_id=$(printf '%s' "$info" | sed -n 's/.*ID=sha256:\([0-9a-f]\{12\}\).*/\1/p')
+    printf '  OK    %s   (%s, %s, %s)%s\n' "$img" "${img_id:-unknown}" \
+        "${img_arch:-unknown}" "$size_human" "$warn"
+    imported=$((imported + 1))
+done
+
+echo "== 结果: 已导入 $imported / ${#images[@]}，缺失 $missing =="
+if [ "$missing" -ne 0 ]; then
+    echo "缺失镜像请导入: docker load -i $ARCHIVE_NAME（或 bash install.sh --load-only）"
+    exit 1
+fi
+echo "== 全部镜像已导入 =="
