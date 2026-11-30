@@ -1,0 +1,759 @@
+name: IDE Remote Server Download
+
+on:
+  workflow_dispatch:
+    inputs:
+      ide:
+        description: '目标 IDE：zed | vscode'
+        type: choice
+        required: true
+        default: 'zed'
+        options:
+          - 'zed'
+          - 'vscode'
+      zed_version:
+        description: '[ide=zed] Zed GA 版本号（仅支持 GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）。留空则自动使用最新 stable GA release。'
+        type: string
+        required: false
+        default: ''
+      vscode_version:
+        description: '[ide=vscode] VS Code stable 版本号（仅支持官方 stable 更新源中的 GA 版本，如 1.106.3）。留空则自动使用最新 stable。'
+        type: string
+        required: false
+        default: ''
+      platform:
+        description: '远程服务器二进制目标架构（vscode 内部自动映射：aarch64→arm64，x86_64→x64）'
+        type: choice
+        required: true
+        default: 'aarch64'
+        options:
+          - 'aarch64'
+          - 'x86_64'
+      add_extra_suffix:
+        description: '[ide=zed] 是否在最终文件名中追加完整后缀（+stable.<build>.<commit_sha>）'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  zed-remote-server-download:
+    name: Download & rename zed-remote-server (${{ inputs.platform }})
+    if: inputs.ide == 'zed'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          IDE_INPUT: ${{ inputs.ide }}
+          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+          PLATFORM: ${{ inputs.platform }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Zed remote server download summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| ide | \`$IDE_INPUT\` |"
+            echo "| zed_version | \`$ZED_VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+            echo "| add_extra_suffix | \`$ADD_EXTRA_SUFFIX\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+        run: |
+          set -euo pipefail
+
+          API_BASE='https://api.github.com/repos/zed-industries/zed'
+          RELEASE_JSON="$RUNNER_TEMP/zed_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          # 查询 release JSON，输出 HTTP 状态码（不使用 -f，以便区分 404 与网络错误）
+          api_json() {
+            local code
+            code="$(curl -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_BASE/$1")" || code='000'
+            printf '%s' "$code"
+          }
+
+          auto='false'
+          if [ -z "${ZED_VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'zed_version 为空，自动获取最新 GA（stable）release ...'
+            code="$(api_json 'releases/latest')"
+            case "$code" in
+              200) ;;
+              404) fail 'zed-industries/zed 不存在任何 GA release（releases/latest 返回 404）。' ;;
+              *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
+            esac
+          else
+            version="$(printf '%s' "$ZED_VERSION_INPUT" | tr -d '[:space:]')"
+            version="${version#v}"
+            version="${version#V}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 zed_version：\`$ZED_VERSION_INPUT\`。仅支持 GitHub Release 页面中的 GA 版本号（如 \`1.30.2\` 或 \`v1.30.2\`），不支持 prerelease/draft。"
+            fi
+            tag="v$version"
+            echo "查询 release $tag ..."
+            code="$(api_json "releases/tags/$tag")"
+            case "$code" in
+              200) ;;
+              404) fail "Release \`$tag\` 不存在。请到 https://github.com/zed-industries/zed/releases 检查版本号（仅支持 GA 版本）。" ;;
+              *)   fail "查询 release \`$tag\` 失败（HTTP $code）。" ;;
+            esac
+          fi
+
+          jq -e '.draft == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 draft，不支持。仅支持 GA 版本。'
+          jq -e '.prerelease == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 prerelease，不是 GA 版本，不支持。'
+
+          tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+          semver="${tag#v}"
+          if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            fail "release tag \`$tag\` 不符合 v<semver> 格式，无法解析语义化版本。"
+          fi
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- Release tag：\`$tag\`"
+            echo "- 自动选择最新 GA 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Locate target asset
+        id: asset
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_JSON="$RUNNER_TEMP/zed_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          asset_name="zed-remote-server-linux-$PLATFORM.gz"
+          url="$(jq -r --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+
+          if [ -z "$url" ]; then
+            available="$(jq -r '.assets[].name' "$RELEASE_JSON" | sed 's/^/  - /')"
+            fail "目标 asset \`$asset_name\` 不在该 release 的 assets 中。
+          该 release 可用的 assets：
+          $available"
+          fi
+
+          echo "找到目标 asset：$asset_name"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Download and extract
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          mkdir -p work
+          echo "下载 $ASSET_URL"
+          # 不带 Authorization：browser_download_url 会 302 到带签名的
+          # objects.githubusercontent.com，附带认证头反而可能破坏签名校验
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME" "$ASSET_URL"; then
+            fail "下载 asset \`$ASSET_NAME\` 失败（curl 退出码 $?）。"
+          fi
+
+          if ! gunzip -f "work/$ASSET_NAME"; then
+            fail "解压 \`$ASSET_NAME\` 失败（不是有效的 gzip 文件或文件损坏）。"
+          fi
+
+          binary="work/zed-remote-server-linux-$PLATFORM"
+          chmod +x "$binary"
+          ls -l "$binary"
+          file "$binary" || true
+
+      - name: Parse build info
+        id: buildinfo
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          # 完整版本串格式：<semver>+stable.<build_number>.<commit_sha>
+          # 数据来源（与官方 stable 客户端行为一致）：
+          # - Zed 官方客户端在构建时把 ZED_BUILD_ID（= release workflow 的 GITHUB_RUN_NUMBER）
+          #   和 ZED_COMMIT_SHA（= tag 指向的 commit）烘焙进 AppVersion，得到形如
+          #   1.20.2+stable.360.<sha> 的完整版本串（已用官方 v1.20.2 客户端 `--system-specs` 实测验证）；
+          # - Zed 客户端用 `zed-remote-server-stable-<AppVersion>` 这个文件名在远端
+          #   ~/.zed_server/ 下查找二进制，因此文件名必须使用同一完整版本串；
+          # - 注意：官方 stable 的 zed-remote-server `version` 子命令只输出纯 semver
+          #   （见 zed 仓库 crates/remote_server/src/server.rs 的 Commands::Version），
+          #   release 元数据（name/body）中也不含完整后缀，二者均无法作为解析来源。
+          pattern='[0-9]+\.[0-9]+\.[0-9]+\+stable\.[0-9]+\.[0-9a-f]{40}'
+          full_version=''
+          source=''
+
+          # 1) COMMIT_SHA：tag 指向的 commit（官方构建时烘焙进二进制的 sha）。
+          #    兼容 lightweight tag（object.type=commit）与 annotated tag（object.type=tag，需解引用）。
+          tag_ref="$(gh api "repos/zed-industries/zed/git/refs/tags/$TAG" \
+            --jq '{type: .object.type, sha: .object.sha}')" \
+            || fail "查询 tag \`$TAG\` 指向的对象失败。"
+          ref_type="$(jq -r '.type' <<<"$tag_ref")"
+          commit_sha="$(jq -r '.sha' <<<"$tag_ref")"
+          if [ "$ref_type" = 'tag' ]; then
+            commit_sha="$(gh api "repos/zed-industries/zed/git/tags/$commit_sha" --jq '.object.sha')" \
+              || fail "解引用 annotated tag \`$TAG\` 失败。"
+          fi
+          if ! [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            fail "tag \`$TAG\` 解析出的 commit sha 不合法：\`$commit_sha\`。"
+          fi
+
+          # 2) BUILD_NUMBER：构建该 release 的官方 release workflow（push 到 tag 触发）的 run_number。
+          build_number="$(gh api "repos/zed-industries/zed/actions/runs?branch=$TAG&per_page=30" \
+            --jq '[.workflow_runs[]
+                   | select(.path == ".github/workflows/release.yml"
+                            and .event == "push"
+                            and .conclusion == "success")][0].run_number // empty')" \
+            || true
+          if [ -z "$build_number" ]; then
+            fail "未找到 tag \`$TAG\` 对应的成功 \`release.yml\` workflow run，无法获取官方 BUILD_NUMBER。"
+          fi
+          if ! [[ "$build_number" =~ ^[0-9]+$ ]]; then
+            fail "解析出的 BUILD_NUMBER 不合法：\`$build_number\`。"
+          fi
+
+          # 3) 组装并校验完整版本串
+          full_version="$SEMVER+stable.$build_number.$commit_sha"
+          if ! [[ "$full_version" =~ ^$pattern$ ]]; then
+            fail "组装出的完整版本串不合法：\`$full_version\`。"
+          fi
+          source='官方 release workflow run_number + tag commit sha（与官方客户端烘焙的 AppVersion 一致）'
+
+          echo "解析来源：$source"
+          echo "完整版本串：$full_version"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
+          echo "full_version=$full_version" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+
+      - name: Rename binary
+        id: rename
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          FULL_VERSION: ${{ steps.buildinfo.outputs.full_version }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          binary="work/zed-remote-server-linux-$PLATFORM"
+          if [ "$ADD_EXTRA_SUFFIX" = 'true' ]; then
+            final_name="zed-remote-server-stable-$FULL_VERSION"
+          else
+            final_name="zed-remote-server-stable-$SEMVER"
+          fi
+
+          mv "$binary" "work/$final_name"
+          chmod +x "work/$final_name"
+          if [ ! -x "work/$final_name" ]; then
+            fail "重命名后的文件 \`$final_name\` 不具备可执行权限。"
+          fi
+
+          mkdir -p dist
+          mv "work/$final_name" "dist/$final_name"
+          echo "最终文件：dist/$final_name"
+          ls -l dist/
+
+          echo "final_name=$final_name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zed-remote-server-${{ inputs.platform }}-${{ steps.release.outputs.semver }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          PLATFORM: ${{ inputs.platform }}
+          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          DOWNLOAD_URL: ${{ steps.asset.outputs.url }}
+          BUILD_NUMBER: ${{ steps.buildinfo.outputs.build_number }}
+          COMMIT_SHA: ${{ steps.buildinfo.outputs.commit_sha }}
+          PARSE_SOURCE: ${{ steps.buildinfo.outputs.source }}
+          FINAL_NAME: ${{ steps.rename.outputs.final_name }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 GA release）' ;;
+            false) auto_desc='否（使用输入的 zed_version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          if [ -n "$SEMVER" ]; then
+            artifact_name="zed-remote-server-$PLATFORM-$SEMVER"
+          else
+            artifact_name=''
+          fi
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 GA 版本" "$auto_desc"
+            row "实际解析到的 release tag" "$TAG"
+            row "目标 asset 名称" "$ASSET_NAME"
+            row "下载 URL" "$DOWNLOAD_URL"
+            echo "| RELEASE_CHANNEL | \`stable\` |"
+            row "SEMANTIC_VERSION" "$SEMVER"
+            echo "| CHANNEL_INFO | \`stable\` |"
+            row "BUILD_NUMBER" "$BUILD_NUMBER"
+            row "COMMIT_SHA" "$COMMIT_SHA"
+            row "解析来源" "$PARSE_SOURCE"
+            row "最终文件名" "$FINAL_NAME"
+            row "产物名称" "$artifact_name"
+            row "add_extra_suffix" "$ADD_EXTRA_SUFFIX"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "### 📌 部署位置"
+              echo ""
+              echo "下载 artifact 后，将其中已重命名的二进制放到远程主机的以下路径（Zed 客户端检测到该文件会跳过自动下载）："
+              echo ""
+              echo '```'
+              echo "~/.zed_server/$FINAL_NAME"
+              echo '```'
+              echo ""
+              echo "示例命令："
+              echo ""
+              echo '```bash'
+              echo "scp <artifact 解压出的二进制> <user>@<host>:~/.zed_server/$FINAL_NAME"
+              echo "ssh <user>@<host> 'chmod +x ~/.zed_server/$FINAL_NAME'"
+              echo '```'
+              echo ""
+              echo "**✅ 状态：成功。**"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  vscode-remote-server-download:
+    name: Download & assemble vscode-server (${{ inputs.platform }})
+    if: inputs.ide == 'vscode'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          IDE_INPUT: ${{ inputs.ide }}
+          VSCODE_VERSION_INPUT: ${{ inputs.vscode_version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## VS Code remote server download summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| ide | \`$IDE_INPUT\` |"
+            echo "| vscode_version | \`$VSCODE_VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve version and commit
+        id: release
+        env:
+          VSCODE_VERSION_INPUT: ${{ inputs.vscode_version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+
+          UPDATE_BASE='https://update.code.visualstudio.com'
+          RELEASES_JSON="$RUNNER_TEMP/vscode_releases.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          # VS Code 官方下载站使用 arm64/x64 命名
+          case "$PLATFORM" in
+            aarch64) vsc_arch='arm64' ;;
+            x86_64)  vsc_arch='x64' ;;
+            *)       fail "不支持的平台：\`$PLATFORM\`。" ;;
+          esac
+
+          auto='false'
+          if [ -z "${VSCODE_VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'vscode_version 为空，自动获取最新 stable 版本 ...'
+            code="$(curl -sS --max-time 60 -o "$RELEASES_JSON" -w '%{http_code}' \
+              "$UPDATE_BASE/api/releases/stable")" || code='000'
+            case "$code" in
+              200) ;;
+              *)   fail "获取 stable 版本列表失败（HTTP $code）。" ;;
+            esac
+            version="$(jq -r '.[0]' "$RELEASES_JSON")"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "从版本列表解析出的最新版本不合法：\`$version\`。"
+            fi
+          else
+            version="$(printf '%s' "$VSCODE_VERSION_INPUT" | tr -d '[:space:]')"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 vscode_version：\`$VSCODE_VERSION_INPUT\`。仅支持官方 stable 更新源中的 GA 版本号（如 \`1.106.3\`）。"
+            fi
+            code="$(curl -sS --max-time 60 -o "$RELEASES_JSON" -w '%{http_code}' \
+              "$UPDATE_BASE/api/releases/stable")" || code='000'
+            case "$code" in
+              200) ;;
+              *)   fail "获取 stable 版本列表失败（HTTP $code）。" ;;
+            esac
+            if ! jq -e --arg v "$version" 'index($v) != null' "$RELEASES_JSON" >/dev/null; then
+              available="$(jq -r '.[0:10][]' "$RELEASES_JSON" | sed 's/^/  - /')"
+              fail "版本 \`$version\` 不在官方 stable 更新源中。最新的一些版本：
+          $available"
+            fi
+          fi
+
+          # 通过官方下载站的 302 重定向解析该版本对应的 commit：
+          # https://update.code.visualstudio.com/<version>/server-linux-<arch>/stable
+          #   → https://vscode.download.prss.microsoft.com/.../stable/<40位commit>/vscode-server-linux-<arch>.tar.gz
+          probe_url="$UPDATE_BASE/$version/server-linux-$vsc_arch/stable"
+          echo "探测 $probe_url ..."
+          probe="$(curl -sS --max-time 60 -o /dev/null -I \
+            -w 'code=%{http_code}\nredirect=%{redirect_url}' "$probe_url")" \
+            || fail "探测版本下载地址失败：\`$probe_url\`。"
+          http_code="$(sed -n 's/^code=//p' <<<"$probe")"
+          redirect_url="$(sed -n 's/^redirect=//p' <<<"$probe")"
+          case "$http_code" in
+            302) ;;
+            *)   fail "版本 \`$version\`（server-linux-$vsc_arch）探测失败（HTTP $http_code，非 302）。" ;;
+          esac
+          commit="$(sed -n 's|.*/stable/\([0-9a-f]\{40\}\)/.*|\1|p' <<<"$redirect_url")"
+          if [ -z "$commit" ]; then
+            fail "无法从重定向 URL 中解析 commit：\`$redirect_url\`。"
+          fi
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- VS Code 版本：\`$version\`"
+            echo "- Commit：\`$commit\`"
+            echo "- 内部架构命名：\`$vsc_arch\`"
+            echo "- 自动选择最新 stable 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "vsc_arch=$vsc_arch" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Download and extract server
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+          VSC_ARCH: ${{ steps.release.outputs.vsc_arch }}
+        run: |
+          set -euo pipefail
+
+          UPDATE_BASE='https://update.code.visualstudio.com'
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          server_url="$UPDATE_BASE/commit:$COMMIT/server-linux-$VSC_ARCH/stable"
+          server_dir="work/vscode-server-linux-$VSC_ARCH"
+
+          mkdir -p work
+          echo "下载 server：$server_url"
+          # 下载走 commit URL（与官方客户端行为一致），不带认证头
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/vscode-server-linux-$VSC_ARCH.tar.gz" "$server_url"; then
+            fail "下载 vscode-server-linux-$VSC_ARCH.tar.gz 失败（curl 退出码 $?）。"
+          fi
+
+          if ! tar -xzf "work/vscode-server-linux-$VSC_ARCH.tar.gz" -C work; then
+            fail "解压 vscode-server-linux-$VSC_ARCH.tar.gz 失败（不是有效的 tar.gz 或文件损坏）。"
+          fi
+
+          if [ ! -x "$server_dir/node" ] || [ ! -f "$server_dir/product.json" ]; then
+            fail "解压后的 server 目录结构不符合预期：缺少 \`node\` 或 \`product.json\`（\`$server_dir\`）。"
+          fi
+          chmod +x "$server_dir/node" "$server_dir/bin/code-server"
+
+          # 校验解压出的 product.json 与探测到的 version/commit 一致
+          pkg_version="$(jq -r '.version' "$server_dir/product.json")"
+          pkg_commit="$(jq -r '.commit' "$server_dir/product.json")"
+          if [ "$pkg_version" != "$VERSION" ] || [ "$pkg_commit" != "$COMMIT" ]; then
+            fail "product.json 校验失败：期望 version=$VERSION commit=$COMMIT，实际 version=$pkg_version commit=$pkg_commit。"
+          fi
+
+          ls -l "$server_dir" | head -20
+          du -sh "$server_dir"
+
+      - name: Download CLI
+        id: cli
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+          VSC_ARCH: ${{ steps.release.outputs.vsc_arch }}
+        run: |
+          set -euo pipefail
+
+          UPDATE_BASE='https://update.code.visualstudio.com'
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          cli_url="$UPDATE_BASE/commit:$COMMIT/cli-alpine-$VSC_ARCH/stable"
+          mkdir -p work/cli
+          echo "下载 CLI：$cli_url"
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o work/cli/cli.tar.gz "$cli_url"; then
+            fail "下载 cli-alpine-$VSC_ARCH CLI tarball 失败（curl 退出码 $?）。"
+          fi
+
+          if ! tar -xzf work/cli/cli.tar.gz -C work/cli; then
+            fail "解压 CLI tarball 失败（不是有效的 tar.gz 或文件损坏）。"
+          fi
+
+          if [ ! -f work/cli/code ]; then
+            fail "CLI tarball 解压后未找到 \`code\` 二进制。"
+          fi
+          chmod +x work/cli/code
+          file work/cli/code || true
+
+          echo "cli_name=code-$COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble dist
+        id: assemble
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+          VSC_ARCH: ${{ steps.release.outputs.vsc_arch }}
+          CLI_NAME: ${{ steps.cli.outputs.cli_name }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          server_dir="work/vscode-server-linux-$VSC_ARCH"
+
+          # 组装成与服务器 ~/.vscode-server/ 一致的目录结构，
+          # 用户把 artifact 解压出来的内容直接拷到 ~/.vscode-server/ 下即可
+          mkdir -p "dist/vscode-server/cli/servers/Stable-$COMMIT"
+          cp -a "$server_dir" "dist/vscode-server/cli/servers/Stable-$COMMIT/server"
+          mv work/cli/"$CLI_NAME" "dist/vscode-server/$CLI_NAME"
+
+          # 验证关键文件
+          [ -x "dist/vscode-server/$CLI_NAME" ] || fail "CLI 二进制 \`$CLI_NAME\` 不具备可执行权限。"
+          [ -x "dist/vscode-server/cli/servers/Stable-$COMMIT/server/node" ] || fail "server 的 \`node\` 不具备可执行权限。"
+
+          echo "最终结构："
+          find dist/vscode-server -maxdepth 4 | sed 's/^/  /' | head -20
+          du -sh dist/vscode-server
+
+          echo "server_dir=cli/servers/Stable-$COMMIT/server" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode-remote-server-${{ inputs.platform }}-${{ steps.release.outputs.version }}
+          path: dist/vscode-server
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+          PLATFORM: ${{ inputs.platform }}
+          VSC_ARCH: ${{ steps.release.outputs.vsc_arch }}
+          SERVER_DIR: ${{ steps.assemble.outputs.server_dir }}
+          CLI_NAME: ${{ steps.cli.outputs.cli_name }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 stable）' ;;
+            false) auto_desc='否（使用输入的 vscode_version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          if [ -n "$VERSION" ]; then
+            artifact_name="vscode-remote-server-$PLATFORM-$VERSION"
+          else
+            artifact_name=''
+          fi
+          server_url="https://update.code.visualstudio.com/commit:$COMMIT/server-linux-$VSC_ARCH/stable"
+          cli_url="https://update.code.visualstudio.com/commit:$COMMIT/cli-alpine-$VSC_ARCH/stable"
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 stable 版本" "$auto_desc"
+            row "VS Code 版本" "$VERSION"
+            row "COMMIT" "$COMMIT"
+            row "内部架构命名" "$VSC_ARCH"
+            row "server 下载 URL" "$server_url"
+            row "CLI 下载 URL" "$cli_url"
+            row "server 目标子目录" "$SERVER_DIR"
+            row "CLI 目标文件名" "$CLI_NAME"
+            row "产物名称" "$artifact_name"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "### 📌 部署位置"
+              echo ""
+              echo "artifact 解压后的目录结构与服务器端 \`~/.vscode-server/\` 完全一致，把其**内容**拷贝到远程主机 \`~/.vscode-server/\` 下即可（VS Code 客户端检测到已安装的 CLI/server 会跳过自动下载）："
+              echo ""
+              echo "| artifact 中的路径 | 服务器上的目标路径 |"
+              echo "| --- | --- |"
+              echo "| \`$CLI_NAME\` | \`~/.vscode-server/$CLI_NAME\`（Remote-SSH 引导用的 CLI） |"
+              echo "| \`$SERVER_DIR/\` | \`~/.vscode-server/$SERVER_DIR/\`（服务端主体） |"
+              echo ""
+              echo "示例命令："
+              echo ""
+              echo '```bash'
+              echo "rsync -a <artifact 解压目录>/ <user>@<host>:~/.vscode-server/"
+              echo '```'
+              echo ""
+              echo "注意事项："
+              echo "- \`$COMMIT\` 必须与本地 VS Code「帮助 → 关于」中显示的 Commit 完全一致，否则客户端不会使用该 server；"
+              echo "- 本布局适用于使用新版 Remote-SSH（CLI 引导方式）的 VS Code。"
+              echo ""
+              echo "**✅ 状态：成功。**"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
