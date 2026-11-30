@@ -11,13 +11,8 @@ on:
         options:
           - 'zed'
           - 'vscode'
-      zed_version:
-        description: '[ide=zed] Zed GA 版本号（仅支持 GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）。留空则自动使用最新 stable GA release。'
-        type: string
-        required: false
-        default: ''
-      vscode_version:
-        description: '[ide=vscode] VS Code stable 版本号（仅支持官方 stable 更新源中的 GA 版本，如 1.106.3）。留空则自动使用最新 stable。'
+      version:
+        description: '版本号，留空则自动使用最新 GA/stable。[ide=zed] Zed GA 版本号（GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）；[ide=vscode] VS Code stable 版本号（官方 stable 更新源中的 GA 版本，如 1.106.3）。'
         type: string
         required: false
         default: ''
@@ -29,11 +24,6 @@ on:
         options:
           - 'aarch64'
           - 'x86_64'
-      add_extra_suffix:
-        description: '[ide=zed] 是否在最终文件名中追加完整后缀（+stable.<build>.<commit_sha>）'
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: read
@@ -47,9 +37,8 @@ jobs:
       - name: Write summary header
         env:
           IDE_INPUT: ${{ inputs.ide }}
-          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+          VERSION_INPUT: ${{ inputs.version }}
           PLATFORM: ${{ inputs.platform }}
-          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
         run: |
           set -euo pipefail
           {
@@ -60,16 +49,15 @@ jobs:
             echo "| 参数 | 值 |"
             echo "| --- | --- |"
             echo "| ide | \`$IDE_INPUT\` |"
-            echo "| zed_version | \`$ZED_VERSION_INPUT\` |"
+            echo "| version | \`$VERSION_INPUT\` |"
             echo "| platform | \`$PLATFORM\` |"
-            echo "| add_extra_suffix | \`$ADD_EXTRA_SUFFIX\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Resolve release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          ZED_VERSION_INPUT: ${{ inputs.zed_version }}
+          VERSION_INPUT: ${{ inputs.version }}
         run: |
           set -euo pipefail
 
@@ -99,9 +87,9 @@ jobs:
           }
 
           auto='false'
-          if [ -z "${ZED_VERSION_INPUT//[[:space:]]/}" ]; then
+          if [ -z "${VERSION_INPUT//[[:space:]]/}" ]; then
             auto='true'
-            echo 'zed_version 为空，自动获取最新 GA（stable）release ...'
+            echo 'version 为空，自动获取最新 GA（stable）release ...'
             code="$(api_json 'releases/latest')"
             case "$code" in
               200) ;;
@@ -109,11 +97,11 @@ jobs:
               *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
             esac
           else
-            version="$(printf '%s' "$ZED_VERSION_INPUT" | tr -d '[:space:]')"
+            version="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
             version="${version#v}"
             version="${version#V}"
             if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              fail "无效的 zed_version：\`$ZED_VERSION_INPUT\`。仅支持 GitHub Release 页面中的 GA 版本号（如 \`1.30.2\` 或 \`v1.30.2\`），不支持 prerelease/draft。"
+              fail "无效的 version：\`$VERSION_INPUT\`。Zed 仅支持 GitHub Release 页面中的 GA 版本号（如 \`1.30.2\` 或 \`v1.30.2\`），不支持 prerelease/draft。"
             fi
             tag="v$version"
             echo "查询 release $tag ..."
@@ -304,7 +292,6 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           SEMVER: ${{ steps.release.outputs.semver }}
           FULL_VERSION: ${{ steps.buildinfo.outputs.full_version }}
-          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
         run: |
           set -euo pipefail
 
@@ -320,11 +307,9 @@ jobs:
           }
 
           binary="work/zed-remote-server-linux-$PLATFORM"
-          if [ "$ADD_EXTRA_SUFFIX" = 'true' ]; then
-            final_name="zed-remote-server-stable-$FULL_VERSION"
-          else
-            final_name="zed-remote-server-stable-$SEMVER"
-          fi
+          # 最终文件名必须使用与官方客户端一致的完整版本串
+          # （<semver>+stable.<build_number>.<commit_sha>），否则客户端不会命中缓存
+          final_name="zed-remote-server-stable-$FULL_VERSION"
 
           mv "$binary" "work/$final_name"
           chmod +x "work/$final_name"
@@ -354,7 +339,6 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           SEMVER: ${{ steps.release.outputs.semver }}
           PLATFORM: ${{ inputs.platform }}
-          ADD_EXTRA_SUFFIX: ${{ inputs.add_extra_suffix }}
           ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
           DOWNLOAD_URL: ${{ steps.asset.outputs.url }}
           BUILD_NUMBER: ${{ steps.buildinfo.outputs.build_number }}
@@ -374,7 +358,7 @@ jobs:
 
           case "$AUTO" in
             true)  auto_desc='是（自动选择最新 GA release）' ;;
-            false) auto_desc='否（使用输入的 zed_version）' ;;
+            false) auto_desc='否（使用输入的 version）' ;;
             *)     auto_desc='' ;;
           esac
           if [ -n "$SEMVER" ]; then
@@ -401,7 +385,6 @@ jobs:
             row "解析来源" "$PARSE_SOURCE"
             row "最终文件名" "$FINAL_NAME"
             row "产物名称" "$artifact_name"
-            row "add_extra_suffix" "$ADD_EXTRA_SUFFIX"
             echo ""
             if [ "$JOB_STATUS" = 'success' ]; then
               echo "### 📌 部署位置"
@@ -433,7 +416,7 @@ jobs:
       - name: Write summary header
         env:
           IDE_INPUT: ${{ inputs.ide }}
-          VSCODE_VERSION_INPUT: ${{ inputs.vscode_version }}
+          VERSION_INPUT: ${{ inputs.version }}
           PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
@@ -445,14 +428,14 @@ jobs:
             echo "| 参数 | 值 |"
             echo "| --- | --- |"
             echo "| ide | \`$IDE_INPUT\` |"
-            echo "| vscode_version | \`$VSCODE_VERSION_INPUT\` |"
+            echo "| version | \`$VERSION_INPUT\` |"
             echo "| platform | \`$PLATFORM\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Resolve version and commit
         id: release
         env:
-          VSCODE_VERSION_INPUT: ${{ inputs.vscode_version }}
+          VERSION_INPUT: ${{ inputs.version }}
           PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
@@ -479,9 +462,9 @@ jobs:
           esac
 
           auto='false'
-          if [ -z "${VSCODE_VERSION_INPUT//[[:space:]]/}" ]; then
+          if [ -z "${VERSION_INPUT//[[:space:]]/}" ]; then
             auto='true'
-            echo 'vscode_version 为空，自动获取最新 stable 版本 ...'
+            echo 'version 为空，自动获取最新 stable 版本 ...'
             code="$(curl -sS --max-time 60 -o "$RELEASES_JSON" -w '%{http_code}' \
               "$UPDATE_BASE/api/releases/stable")" || code='000'
             case "$code" in
@@ -493,9 +476,9 @@ jobs:
               fail "从版本列表解析出的最新版本不合法：\`$version\`。"
             fi
           else
-            version="$(printf '%s' "$VSCODE_VERSION_INPUT" | tr -d '[:space:]')"
+            version="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
             if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              fail "无效的 vscode_version：\`$VSCODE_VERSION_INPUT\`。仅支持官方 stable 更新源中的 GA 版本号（如 \`1.106.3\`）。"
+              fail "无效的 version：\`$VERSION_INPUT\`。VS Code 仅支持官方 stable 更新源中的 GA 版本号（如 \`1.106.3\`）。"
             fi
             code="$(curl -sS --max-time 60 -o "$RELEASES_JSON" -w '%{http_code}' \
               "$UPDATE_BASE/api/releases/stable")" || code='000'
@@ -705,7 +688,7 @@ jobs:
 
           case "$AUTO" in
             true)  auto_desc='是（自动选择最新 stable）' ;;
-            false) auto_desc='否（使用输入的 vscode_version）' ;;
+            false) auto_desc='否（使用输入的 version）' ;;
             *)     auto_desc='' ;;
           esac
           if [ -n "$VERSION" ]; then
