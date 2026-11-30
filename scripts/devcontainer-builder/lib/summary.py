@@ -134,9 +134,9 @@ def build_markdown(p, results):
         npm_pkg_summary = ", ".join(f"`{x}`" for x in p.npm_package_list) or "(无)"
         out.append(f"| npm 全局预装包 | {npm_pkg_summary} |")
         out.append(
-            f"| npm 离线包目录 | `${{NPM_PACKAGES_DIR:-{p.npm_packages_dir}}}`"
-            " → `/opt/npm-packages`（只读挂载；相对值相对 docker/ 目录解析，"
-            f"默认 docker/{p.npm_packages_dir}） |"
+            f"| npm 离线包目录 | `${{NPM_PACKAGES_DIR:-{p.npm_packages_dir_compose}}}`"
+            " → `/opt/npm-packages`（只读挂载；相对值须以 ./ 开头"
+            f"（compose 把裸相对路径当命名卷），默认 docker/{p.npm_packages_dir}） |"
         )
     env_summary = ", ".join(f"`{k}`" for k, _v in p.preset_env_pairs) or "(无)"
     out.append(f"| 预设环境变量 (app/dev) | {env_summary} |")
@@ -427,8 +427,8 @@ def build_markdown(p, results):
         out.append("#    docker compose run --rm -p 5173:5173 dev npm run dev -- --host 0.0.0.0")
         out.append("```")
         out.append("")
-        out.append(f"离线包目录可用 `NPM_PACKAGES_DIR` 覆盖（默认 `{p.npm_packages_dir}`，"
-                   "相对值相对 docker/ 目录解析）。")
+        out.append(f"离线包目录可用 `NPM_PACKAGES_DIR` 覆盖（默认 `{p.npm_packages_dir_compose}`，"
+                   "相对值须以 ./ 开头——compose 把裸相对路径当命名卷；相对 docker/ 目录解析）。")
         out.append("")
     out.append("> 完整手册见仓库 `docs/offline-devcontainer.md`。")
     out.append("")

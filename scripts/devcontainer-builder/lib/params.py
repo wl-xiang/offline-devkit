@@ -670,15 +670,21 @@ class Params:
                 for name in FRAMEWORK_NPM_PACKAGES[self.framework_name]]
 
     @property
+    def npm_packages_dir_compose(self):
+        """compose / Makefile / .env 中使用的 NPM_PACKAGES_DIR 值。compose 只把
+        ./ ../ / 开头的挂载源当宿主机路径，裸相对路径（如 deps/packages）会被
+        当作命名卷并导致整份 compose 配置无效，相对值统一补 ./ 前缀。"""
+        if self.npm_packages_dir.startswith("/"):
+            return self.npm_packages_dir
+        return "./" + self.npm_packages_dir.removeprefix("./")
+
+    @property
     def npm_packages_mount_source(self):
         """宿主机目录（相对 docker/ 目录或绝对路径），compose 中可用
         NPM_PACKAGES_DIR 覆盖。compose 项目目录为 docker/（docker-compose.yml
-        所在目录），默认 deps/packages 即 docker/deps/packages（init-deps.sh
-        生成的离线依赖目录）。"""
-        path = self.npm_packages_dir.removeprefix("./")
-        if self.npm_packages_dir.startswith("/"):
-            return "${NPM_PACKAGES_DIR:-" + self.npm_packages_dir + "}"
-        return "${NPM_PACKAGES_DIR:-" + path + "}"
+        所在目录），默认 ./deps/packages 即 docker/deps/packages（init-deps.sh
+        生成的离线依赖目录）；相对值带 ./ 前缀，否则 compose 当作命名卷。"""
+        return "${NPM_PACKAGES_DIR:-" + self.npm_packages_dir_compose + "}"
 
     @property
     def oracle_client_mount(self):

@@ -160,8 +160,8 @@ lint: check-dev ## ruff 静态检查
 compile: check-dev ## 字节码编译校验
 \t$(DEV_RUN) python -m compileall -q .
 
-test: check-dev ## 运行 pytest
-\t$(DEV_RUN) pytest -q
+test: check-dev ## 运行 pytest（无测试用例时视为通过）
+\t$(DEV_RUN) pytest -q; code=$$?; if [ $$code -eq 5 ]; then echo "    pytest 未收集到测试用例（exit 5），视为通过"; exit 0; fi; exit $$code
 
 """
 
@@ -172,7 +172,8 @@ _PY_PHONY = "lint compile test "
 # 前端离线开发（enable_node）：Makefile 变量与 npm 目标
 _NPM_MAKE_VARS = """\
 # npm 离线包目录 = Npm Download Action 产物 packages/ 的宿主机位置（相对值
-# 相对 docker/ 目录解析，默认 deps/packages = docker/deps/packages）；
+# 相对 docker/ 目录解析，须以 ./ 开头——compose 把裸相对路径当命名卷；
+# 默认 ./deps/packages = docker/deps/packages）；
 # compose 以只读方式挂载到容器 {{NPM_CONTAINER_DIR}}，多个容器可共用。
 # 可在命令行覆盖：make npm-install NPM_PACKAGES_DIR=/data/packages
 NPM_PACKAGES_DIR ?= {{NPM_PACKAGES_DIR}}
@@ -205,6 +206,9 @@ _NPM_PHONY = "npm-install npm-version "
 # 镜像，项目模板固定在镜像内 VUE_TEMPLATE_DIR（含 node_modules），
 # make vue-init 离线复制到前端目录 web/（enable_fe_framework=vue 时
 # source_layout 联动 febe_separation，前端代码固定放 web/）。
+# 目标统一调 node_modules/.bin/ 下的本地二进制（而非 pnpm exec / pnpm run）：
+# 避免复制到 bind mount 后 pnpm 因 store/virtual-store 路径校验不通过触发
+# 联网重装——本地二进制直调可保证完全离线。
 _VUE_MAKE_TARGETS = """\
 VUE_PORT ?= 5173
 
@@ -217,19 +221,19 @@ vue-init: check-dev ## 初始化 Vue 项目模板（从 dev 镜像 {{VUE_TEMPLAT
 \t\techo "    Vue 模板已初始化到 {{VUE_DIR}}/（容器内 /vue-target）"'
 
 vue-dev: check-dev ## 启动 Vue 开发服务器（Vite+ vp dev，宿主机 $(VUE_PORT) → 容器 5173）
-\t$(COMPOSE) run --rm -p "$(VUE_PORT):5173" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'pnpm dev --host 0.0.0.0'
+\t$(COMPOSE) run --rm -p "$(VUE_PORT):5173" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp dev --host 0.0.0.0'
 
 vue-check: check-dev ## Vue 项目检查（vp check：格式化 + lint + 类型检查）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'pnpm exec vp check'
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp check'
 
 vue-build: check-dev ## 构建 Vue 生产静态产物到 {{VUE_DIR}}/dist（nginx 托管）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'pnpm build'
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp build'
 
 vue-test: check-dev ## 运行 Vue 单元测试（Vite+ vp test / Vitest）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'pnpm exec vp test --run --passWithNoTests'
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp test --run --passWithNoTests'
 
 vue-e2e: check-dev ## 运行 Playwright E2E（chromium 已内置 /opt/ms-playwright）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'pnpm test:e2e'
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/playwright test'
 
 """
 
@@ -416,6 +420,8 @@ def _base_mapping(p):
         "NODE_STAGE": _node_stage(p),
         "NPM_CONTAINER_DIR": NPM_PACKAGES_CONTAINER_DIR,
         "NPM_PACKAGES_DIR": p.npm_packages_dir,
+        "NPM_PACKAGES_DIR_COMPOSE": p.npm_packages_dir_compose,
+        "NPM_PACKAGES_DIR_DISPLAY": p.npm_packages_dir.removeprefix("./"),
         "NPM_REGISTRY_URL": p.npm_registry_url,
         "NPM_GLOBAL_PACKAGES": " ".join(p.npm_package_list),
         "NPM_MAKE_VARS": _npm_make_vars(p),
@@ -553,6 +559,27 @@ def _apt_block(packages):
     )
 
 
+def _nginx_binary_image_block(p):
+    """nginx_binary 模式的镜像内 nginx 初始化（跟随 APT_BLOCK，含 nginx 的
+    每个阶段都会执行）：
+
+    - 移除 Debian 默认站点：其 default_server 抢占 80 端口，容器内 nginx
+      会返回 Debian 欢迎页而不是项目 nginx/default.conf 的配置；
+    - 放行运行时目录：容器以宿主机非 root 用户（HOST_UID）运行，nginx 需要
+      写 /run（pid）、/var/log/nginx 与 /var/lib/nginx（body/proxy 临时目录），
+      APT 安装后这些目录均为 root 755，非 root 启动会 Permission denied。
+    """
+    if not p.nginx_binary_mode:
+        return ""
+    return (
+        "\n"
+        "# nginx_binary：移除 Debian 默认站点（default_server 会抢答欢迎页），\n"
+        "# 放行运行时目录（容器以非 root 用户运行，nginx 需写 pid/日志/临时目录）\n"
+        "RUN rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default \\\n"
+        "    && chmod -R a+rwX /run /var/log/nginx /var/lib/nginx\n"
+    )
+
+
 def _custom_install_block(cmd):
     if not cmd:
         return ""
@@ -586,14 +613,20 @@ def _oracle_compose_hint(p):
 
 
 def _extra_volumes(p):
-    """app/dev 服务额外的只读挂载（Oracle 客户端、npm 离线包、宿主机时区、
-    febe_separation + nginx_binary 模式的 web 静态产物目录）。
+    """app/dev 服务额外的只读挂载（Oracle 客户端、npm 离线包、nginx_binary
+    模式的容器内 nginx 配置与 web 静态产物目录、宿主机时区）。
     相对路径相对 compose 项目目录 docker/ 解析（../ 即项目根）。"""
     lines = []
     if p.oracle_client_mount:
         lines.append(f"      - {p.oracle_client_mount}\n")
     if p.npm_packages_mount:
         lines.append(f"      - {p.npm_packages_mount}\n")
+    if p.nginx_binary_mode:
+        # 项目根 nginx/default.conf 挂进 app/dev 容器（容器内 nginx 加载；
+        # install.sh 在 nginx_mode 启用时生成该文件，可直接修改）
+        lines.append(
+            "      - ../nginx/default.conf:/etc/nginx/conf.d/default.conf:ro\n"
+        )
     if p.nginx_binary_mode and p.is_febe_separation:
         # web 静态产物挂进容器 /usr/share/nginx/html（容器内 nginx 托管）
         lines.append(f"      - ../{p.src_dirs[-1]}/dist:/usr/share/nginx/html:ro\n")
@@ -687,7 +720,7 @@ def _npm_make_vars(p):
         host_dir = "docker/" + p.npm_packages_dir
     return _sub(_NPM_MAKE_VARS, {
         "NPM_CONTAINER_DIR": NPM_PACKAGES_CONTAINER_DIR,
-        "NPM_PACKAGES_DIR": p.npm_packages_dir,
+        "NPM_PACKAGES_DIR": p.npm_packages_dir_compose,
         "NPM_HOST_DIR": host_dir,
     })
 
@@ -792,7 +825,7 @@ def render_dockerfile(p, local_wheels=True):
             p.apt_package_list
             + (["nginx"] if p.nginx_binary_mode else [])
             + ["tzdata"]
-        ),
+        ) + _nginx_binary_image_block(p),
         "CUSTOM_INSTALL_BLOCK": _custom_install_block(p.custom_install_cmd),
         "INSTALL_BLOCK": _install_block(p, local_wheels, req_path),
         "DEV_PIP_BLOCK": _dev_pip_block(p, local_wheels),
@@ -1074,6 +1107,7 @@ def _vue_gitignore_block(p):
         "\n# ---- Vue 前端（enable_fe_framework=vue）----\n"
         "# 依赖、构建产物、测试报告与本地环境变量不提交\n"
         f"{d}/node_modules/\n"
+        f"{d}/.pnpm-store/\n"
         f"{d}/dist/\n"
         f"{d}/.vite/\n"
         f"{d}/coverage/\n"
@@ -1096,6 +1130,7 @@ def _vue_dockerignore_block(p):
         "\n# ---- Vue 前端（enable_fe_framework=vue）----\n"
         "# 仅保留源码：依赖/构建产物/测试报告不进构建上下文\n"
         f"{d}/node_modules/\n"
+        f"{d}/.pnpm-store/\n"
         f"{d}/dist/\n"
         f"{d}/.vite/\n"
         f"{d}/coverage/\n"
@@ -1117,9 +1152,9 @@ def _env_example_npm_block(p):
         return ""
     return (
         "# npm 离线包目录（Npm Download Action 产物 packages/ 内容的宿主机位置；\n"
-        "# 相对值相对 docker/ 目录解析，默认 deps/packages = docker/deps/packages；\n"
-        "# compose 只读挂载到容器 /opt/npm-packages）\n"
-        f"NPM_PACKAGES_DIR={p.npm_packages_dir}\n"
+        "# 相对值相对 docker/ 目录解析，须以 ./ 开头——compose 把裸相对路径当命名卷；\n"
+        "# 默认 ./deps/packages = docker/deps/packages，只读挂载到容器 /opt/npm-packages）\n"
+        f"NPM_PACKAGES_DIR={p.npm_packages_dir_compose}\n"
         "\n"
     )
 

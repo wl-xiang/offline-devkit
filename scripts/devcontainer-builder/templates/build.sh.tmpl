@@ -25,8 +25,8 @@
 # 步骤（前端依赖一键加载）：
 #   1. 在联网机器用本仓库的 Npm Download Action（npm_download.yml）打包前端
 #      依赖，把产物解压出的 packages/ 内容（*.tgz + package.json）放到
-#      docker/deps/packages/ 下（compose 挂载目录 ${NPM_PACKAGES_DIR:-deps/packages}，
-#      相对值相对 docker/ 目录解析）；
+#      docker/deps/packages/ 下（compose 挂载目录 ${NPM_PACKAGES_DIR:-./deps/packages}，
+#      相对值须以 ./ 开头——compose 把裸相对路径当命名卷；相对 docker/ 目录解析）；
 #   2. 在项目根目录执行 bash docker/build.sh，脚本通过容器离线安装依赖到 /app。
 # （Artifact 的 zip 解压后可能丢失可执行权限，统一用 `bash docker/build.sh` 调用）
 set -euo pipefail
@@ -34,8 +34,9 @@ set -euo pipefail
 DOCKER_DIR=$(cd "$(dirname "$0")" && pwd -P)   # docker/ 目录（compose 项目目录）
 SRC_ROOT=$(cd "$DOCKER_DIR/.." && pwd -P)      # 项目根目录（src root）
 WHEELS_DIR="$DOCKER_DIR/deps/wheels"
-# 与 compose 的 NPM_PACKAGES_DIR 挂载保持一致（相对路径相对 docker/ 目录解析）
-NPM_PACKAGES_DIR=${NPM_PACKAGES_DIR:-deps/packages}
+# 与 compose 的 NPM_PACKAGES_DIR 挂载保持一致（相对路径相对 docker/ 目录解析，
+# 带不带 ./ 前缀均可，本脚本是宿主机 shell 路径解析）
+NPM_PACKAGES_DIR=${NPM_PACKAGES_DIR:-./deps/packages}
 case "$NPM_PACKAGES_DIR" in
     /*) NPM_DIR="$NPM_PACKAGES_DIR" ;;
     *)  NPM_DIR="$DOCKER_DIR/${NPM_PACKAGES_DIR#./}" ;;
