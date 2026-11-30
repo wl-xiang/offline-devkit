@@ -234,7 +234,8 @@ bash install.sh --load ../       # 加 --load：安装开始前自动 docker loa
                                  # 同目录的镜像归档 tgz（无需再手动 load）
 bash install.sh --no-load ../    # 照常安装，但跳过镜像导入（--no-load 覆盖 --load/-d）
 bash install.sh --load-only      # 只导入镜像归档，不做任何安装操作
-bash install.sh -d               # 一键默认：项目根固定为 ../，源码放入 ../app/
+bash install.sh -d               # 一键默认：未传路径时项目根为 ../，源码放入 ../app/
+bash install.sh -d ../myproj     # 一键默认，但安装到指定项目根 ../myproj
 bash install.sh -d --no-load     # 一键默认安装，但跳过镜像导入
 bash install.sh --load --load-target dev ../
                                  # 安装并只导入 dev 镜像（不导入 prod）

@@ -174,8 +174,9 @@ manylinux 平台标签 + `--python-version` 交叉下载 + 镜像源），但**�
   default.conf 配置模板。`docker/.env.example`
   （docker-compose.yml 运行时变量模板，默认值与 compose 内置默认值一致）仅在
   缺失时安装。`-d/--default` 为
-  一键写法：项目根固定为 `../`，源码放入 `../app/`（febe_separation 为
-  ../api/ + ../web/）。Makefile 路径按**执行时 pwd** 解析，build.sh 按**脚本
+  一键写法：未指定 INSTALL_PATH 时项目根为 `../`，源码放入 `../app/`
+  （febe_separation 为 `../api/` + `../web/`）；若同时指定 INSTALL_PATH，
+  则以该路径作为项目根（显式路径优先）。Makefile 路径按**执行时 pwd** 解析，build.sh 按**脚本
   自身位置**解析（在项目根执行 `bash docker/build.sh`）。模板内
   `${SRC_ROOT:-../app/}`（febe_separation 为 `${SRC_ROOT:-../api/}`，挂载为
   /app；相对 docker/ 解析，../ 即项目根）与
