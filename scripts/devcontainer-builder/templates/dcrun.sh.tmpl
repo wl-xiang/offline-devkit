@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# 由 scripts/devcontainer-builder 生成，请勿手工编辑。
+#
+# dcrun.sh：一次性在 compose 服务容器内执行任意命令（完整透传参数），等价
+#   docker compose -f docker/docker-compose.yml run --rm <服务> <命令...>
+#
+# 为什么不用 make run？make 会先解析自己的命令行：`-` 开头的参数（python -V、
+# bash -c 等）被当成 make 选项报"不适用的选项"；引号 / 分号 / $() 在
+# MAKECMDGOALS 透传中丢失或触发 missing separator。dcrun.sh 按原样透传
+# argv，没有这些限制：
+#   ./dcrun.sh python -V
+#   ./dcrun.sh bash -lc 'echo "PWD=$(pwd)"; python -V'
+#   ./dcrun.sh app python -V                      # 指定服务（缺省 dev）
+#   ./dcrun.sh v-push python3 --version           # 同步工具镜像
+# 简单命令仍可继续用 make run dev python test1.py（见 Makefile 头部说明）。
+#
+# Agent / CI 非交互场景推荐统一使用本脚本；交互式终端用 make shell。
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+COMPOSE_FILE="$SCRIPT_DIR/docker/docker-compose.yml"
+if [ ! -f "$COMPOSE_FILE" ]; then
+    echo "错误: 缺少 $COMPOSE_FILE，请先在项目根执行 install.sh 安装运行文件" >&2
+    exit 1
+fi
+
+# compose v2 插件优先，仅有 v1 独立版时回退 docker-compose（与 Makefile 一致）
+if docker compose version >/dev/null 2>&1; then
+    COMPOSE=(docker compose -f "$COMPOSE_FILE")
+else
+    COMPOSE=(docker-compose -f "$COMPOSE_FILE")
+fi
+
+# 容器默认以当前用户身份运行（与 compose user: "${HOST_UID:-0}:${HOST_GID:-0}"
+# 一致），避免挂载目录出现 root 属主文件；需要 root 时 HOST_UID=0 ./dcrun.sh ...
+export HOST_UID="${HOST_UID:-$(id -u)}"
+export HOST_GID="${HOST_GID:-$(id -g)}"
+
+usage() {
+    echo "用法: ./dcrun.sh [服务名] <命令...>"
+    echo "  服务名: dev（缺省）| app | v-push"
+    echo "示例: ./dcrun.sh python -V"
+    echo "      ./dcrun.sh bash -lc 'echo \"PWD=\$(pwd)\"; python -V'"
+    echo "      ./dcrun.sh app python path/to/script.py"
+}
+
+# 第一个参数是 compose 服务名（dev / app / v-push），缺省 dev
+SERVICE=dev
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    dev|app|v-push) SERVICE=$1; shift ;;
+esac
+
+if [ "$#" -eq 0 ]; then
+    usage >&2
+    exit 2
+fi
+
+# v-push 服务保持与其 Makefile 目标一致的显式 profile（其余服务 compose v2
+# 会对显式目标服务自动激活 profile，无需 --profile）
+if [ "$SERVICE" = "v-push" ]; then
+    exec "${COMPOSE[@]}" --profile v-push run --rm "$SERVICE" "$@"
+fi
+exec "${COMPOSE[@]}" run --rm "$SERVICE" "$@"

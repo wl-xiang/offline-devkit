@@ -128,8 +128,24 @@ dev: check-dev ## 等价于 shell
 \t$(DEV_RUN)
 endif
 
-run: check-dev ## 一次性运行容器内命令：make run dev <命令>（--rm，不重启）
-\t$(COMPOSE) run --rm $(RUN_SERVICE) $(RUN_CMD)
+# run：命令的有无与安全性在解析期判断（ifeq），避免在 recipe 里二次展开
+# 带引号/分号的参数（shell 会提前截断引号、把 ; 当宿主机命令分隔符执行）
+ifeq ($(strip $(RUN_CMD)$(ARGS)),)
+run: check-dev ## 一次性运行容器内命令：make run dev <简单命令>；复杂命令用 ARGS= 或 ./dcrun.sh
+\t@echo "用法1（简单命令，各参数不含 -/引号/分号）: make run dev python test1.py"
+\t@echo '用法2（带 - 参数或引号/分号）: make run ARGS="python -V"'
+\t@echo '用法3（推荐，完整透传）: ./dcrun.sh bash -lc "echo hi; python -V"'
+\t@exit 2
+else ifneq ($(strip $(RUN_ARGS_BADCHARS)),)
+run: check-dev
+\t@echo '错误: make run 无法安全透传含引号/分号/$$/括号等特殊字符的位置参数'
+\t@echo "（这些字符会在 make/宿主机 shell 层被解析，导致命令拆散甚至宿主机误执行）"
+\t@echo "请改用: make run ARGS='<命令>' 或 ./dcrun.sh <命令>（完整透传，推荐）"
+\t@exit 2
+else
+run: check-dev
+\t$(COMPOSE) run --rm $(RUN_SERVICE) $(if $(strip $(RUN_CMD)),$(RUN_CMD),$(ARGS))
+endif
 
 shell: check-dev ## 进入 dev 容器交互式 bash
 \t$(DEV_RUN)
@@ -1146,6 +1162,15 @@ def render_init_deps_sh():
     return _load("init-deps.sh.tmpl")
 
 
+def render_dcrun_sh():
+    """项目根 dcrun.sh：一次性在容器内执行任意命令（完整透传 argv，静态脚本）。
+
+    补足 make run 无法透传 `-` 开头参数 / 引号 / 分号 / $ 的限制；install.sh
+    安装到项目根，与 Makefile 同级（compose 文件路径按脚本自身位置解析）。
+    """
+    return _load("dcrun.sh.tmpl")
+
+
 def render_agents_md(p):
     """项目根 AGENTS.md：告知 AI Agent 如何用本 devcontainer 机制离线开发
     测试部署（详细手册见 docs/DEVCONTAINER.md）。"""
@@ -1890,7 +1915,6 @@ def _agent_readme_section(p):
     """bundle README 的 AI Agent 约定：开发/测试统一在容器内执行，不依赖宿主机环境。"""
     if p.dev_tools_enabled:
         run = "make run dev"
-        equiv = "（等价 `docker compose run --rm dev <命令>`）"
         intro = (
             "本项目的运行环境**只在容器内**（dev 镜像按 target_codec 预装语言"
             "环境，Python 环境已内置 ruff / pytest）。宿主机无需安装 Python，"
@@ -1898,15 +1922,15 @@ def _agent_readme_section(p):
             "环境——版本与依赖都可能不一致。"
         )
         rows = [
-            ("查看 Python 版本", f"`{run} python -V`"),
-            ("执行 Python 脚本", f"`{run} python path/to/script.py`"),
+            ("查看 Python 版本", "`./dcrun.sh python -V`"),
+            ("执行 Python 脚本", "`make run dev python path/to/script.py`"),
             ("交互式 shell", "`make shell`"),
             ("启动应用 / 查看日志", "`make up` / `make logs`"),
         ]
         if p.python_enabled:
             rows[2:2] = [
                 ("运行全部测试", "`make test`"),
-                ("运行单个测试文件", f"`{run} pytest -q tests/test_x.py`"),
+                ("运行单个测试文件", "`./dcrun.sh pytest -q tests/test_x.py`"),
                 ("静态检查 / 编译检查", "`make lint` / `make compile`"),
             ]
     else:
@@ -1928,7 +1952,7 @@ def _agent_readme_section(p):
                     and "Python" not in row[0]]
     if p.enable_node and p.dev_tools_enabled:
         rows.append(("安装前端离线依赖", "`make npm-install`"))
-        rows.append(("运行 npm / pnpm / node", f"`{run} npm ...` / `{run} pnpm ...`"))
+        rows.append(("运行 npm / pnpm / node", "`./dcrun.sh npm ...` / `./dcrun.sh pnpm ...`"))
     table = "\n".join(f"| {purpose} | {cmd} |" for purpose, cmd in rows)
     return f"""
 ## 给 AI Agent 的使用约定（重要）
@@ -1946,8 +1970,13 @@ def _agent_readme_section(p):
   会直接写回宿主机。命令里的脚本路径相对该目录写（`app/test1.py` → `test1.py`）。
 - **宿主机即使存在 `python` / `pytest` / `npm`，也不要用来运行项目代码或安装依赖**：
   宿主环境与镜像不一致，所有验证都应以容器内结果为准。
-- 非交互场景（Agent / CI）请用 `{run} <命令>`{equiv}；`make shell` / `bash` 交互式
-  终端会等待输入，不要用于自动化。
+- 非交互场景（Agent / CI）**推荐统一用 `./dcrun.sh <命令>`**：完整透传任意参数
+  （等价 `docker compose run --rm dev <命令>`），`python -V` / `bash -c '...'` /
+  含引号、分号、`$` 的命令都可用。`make run dev <简单命令>` 只支持各参数均不含
+  `-` / 引号 / 分号的简单形式（make 会把 `-V`、`-c` 当成自己的选项），带参数时
+  用 `make run ARGS='python -V'`（ARG 中的 `$` 会在宿主机侧展开，需容器内展开
+  `$` 的命令请用 `./dcrun.sh`）。`make shell` / `bash`
+  交互式终端会等待输入，不要用于自动化。
 - 首次使用先执行 `make check` 确认镜像已导入；离线机器不要执行 `make build` 或
   `docker compose build`。
 - 缺 Python 包时不要在宿主机 `pip install`：把 wheel 放进 `docker/deps/wheels/`
@@ -1967,11 +1996,11 @@ def _agent_html_section(p):
             "<code>pytest</code> / <code>npm</code> 代替容器内环境。"
         )
         rows = [
-            ("查看 Python 版本", f"{run} python -V"),
+            ("查看 Python 版本", "./dcrun.sh python -V"),
             ("执行 Python 脚本", f"{run} python path/to/script.py"),
             ("交互式 shell", "make shell"),
             ("运行全部测试", "make test"),
-            ("运行单个测试文件", f"{run} pytest -q tests/test_x.py"),
+            ("运行单个测试文件", "./dcrun.sh pytest -q tests/test_x.py"),
             ("静态检查 / 编译检查", "make lint / make compile"),
             ("启动应用 / 查看日志", "make up / make logs"),
         ]
@@ -1990,7 +2019,7 @@ def _agent_html_section(p):
         ]
     if p.enable_node and p.dev_tools_enabled:
         rows.append(("安装前端离线依赖", "make npm-install"))
-        rows.append(("运行 npm / node", f"{run} npm ... / {run} node ..."))
+        rows.append(("运行 npm / node", "./dcrun.sh npm ... / ./dcrun.sh node ..."))
     rows_html = "\n".join(
         f"          <tr><td>{purpose}</td><td><code>{cmd}</code></td></tr>"
         for purpose, cmd in rows
@@ -2010,6 +2039,11 @@ def _agent_html_section(p):
       版本与依赖也与镜像不一致，所有验证以容器内结果为准）；缺 Python 包时不要
       在宿主机安装，请把 wheel 放进 <code>docker/deps/wheels/</code> 后执行
       <code>bash docker/build.sh</code> 离线补装。离线机器也不要执行 <code>make build</code>。</div>
+      <div class="tip"><strong>注意：</strong>非交互场景（Agent / CI）推荐统一用
+      <code>./dcrun.sh &lt;命令&gt;</code>（完整透传任意参数，<code>python -V</code> /
+      <code>bash -c '...'</code> 均可用）；<code>make run dev &lt;命令&gt;</code> 仅支持
+      各参数均不含 <code>-</code> / 引号 / 分号的简单形式（<code>-V</code> / <code>-c</code>
+      会被 make 当成自己的选项），带参数时用 <code>make run ARGS='python -V'</code>。</div>
     </section>
 """
 
@@ -2119,6 +2153,8 @@ def render_all(p, staging):
         # （模板内 ${SRC_ROOT:-../app/} / ${SRC_ROOT_NAME:-app} 由 compose 运行时解析）
         "docker-compose.yml.tpl": render_compose(p),
         "Makefile": render_makefile(p),
+        # 项目根 dcrun.sh：任意命令完整透传（补足 make run 的参数限制）
+        "dcrun.sh": render_dcrun_sh(),
         # 容器默认启动脚本（镜像 ENTRYPOINT；install.sh 安装到 docker/，
         # compose 只读挂载覆盖镜像内副本，用户可随时改写）
         "docker-run.sh": render_docker_run_sh(p),
@@ -2170,6 +2206,7 @@ def render_all(p, staging):
     # 保留可执行位（tar 会随包保留；artifact zip 解压可能丢失，文档引导 bash 调用）
     (staging / "build.sh").chmod(0o755)
     (staging / "docker-run.sh").chmod(0o755)
+    (staging / "dcrun.sh").chmod(0o755)
     # 部署辅助脚本（静态复制，不渲染）：随 src 产物分发到包内 scripts/ 目录，
     # install.sh 安装到项目根 scripts/（clean-images.sh 由 make clean 调用）
     scripts_dir = staging / "scripts"

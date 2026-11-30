@@ -88,6 +88,7 @@ make lint         # ruff check .（预装 Python 时）
 make compile      # python -m compileall -q .（预装 Python 时）
 make test         # pytest -q（预装 Python 时）
 make run dev python test1.py   # 一次性跑应用源码目录下的 test1.py（--rm，失败不重启；预装 Python 时）
+./dcrun.sh python -V           # 带 - 参数/引号的命令用 dcrun.sh（完整透传；预装 Python 时）
 
 # 4. 运行（--no-build，不联网）
 make up && make logs
@@ -184,6 +185,13 @@ make down         # 停止
   工作目录 `/app` 就是挂载的应用源码目录（`{{APP_DIR}}/`），脚本路径相对该目录写：
   宿主机 `{{APP_DIR}}/test1.py` → `make run dev python test1.py`（仅 `{{APP_DIR}}/app/`
   这类嵌套子目录才需要额外前缀）；容器退出即删除、失败不重启。
+  **限制**：make 自身会先解析命令行，`-` 开头的参数（`python -V`、`bash -c` 的
+  `-c` 等）会被当成 make 选项报错，引号 / 分号 / `$` 也会在透传中丢失——简单
+  命令用 `make run dev python test1.py`（带 `-` 参数时写作
+  `make run dev -- python -V`）；其余复杂命令用 `make run ARGS='bash -lc "..."'
+  （ARG 中的 `$` 会在宿主机侧展开，需容器内展开 `$` 时改用 dcrun.sh），或直接用
+  项目根的 `./dcrun.sh`（完整透传 argv，无上述限制，Agent / CI 场景推荐）：
+  `./dcrun.sh bash -lc 'echo "PWD=$(pwd)"; python -V'`。
 - **代码同步工具运行环境（enable_sync_tool）**：`make v-push` 通过 compose 的
   `v-push` 服务（profile=`v-push`，一次性 `--rm`，restart=no）在最小 Python 镜像
   （`python:3.11-slim` + paramiko）里执行 `scripts/push-bundle.sh`——宿主机无需

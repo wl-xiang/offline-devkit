@@ -410,7 +410,8 @@ make up && make logs
 | `make down` | 停止并移除容器与网络 |
 | `make ps` | 查看容器状态（可透传参数：`make ps ARGS="-a"`） |
 | `make exec` | 在运行中的容器执行命令：`make exec SERVICE=dev ARGS="bash"`（默认 `SERVICE=app`） |
-| `make run` | **一次性运行**容器内命令：`make run dev python test1.py`（等价 `docker compose run --rm dev python test1.py`；第一个参数为 compose 服务名，缺省 `dev`，也可 `make run app <命令>`；容器退出即删除、失败不重启） |
+| `make run` | **一次性运行**容器内命令（简单命令）：`make run dev python test1.py`（等价 `docker compose run --rm dev python test1.py`；第一个参数为 compose 服务名，缺省 `dev`，也可 `make run app <命令>`；容器退出即删除、失败不重启）。**限制**：仅支持各参数均不含 `-` / 引号 / 分号的简单命令（make 会把 `-V`、`-c` 当成自己的选项），带参数用 `make run dev -- python -V` 或 `make run ARGS='...'`；复杂命令用 `./dcrun.sh` |
+| `./dcrun.sh` | **一次性运行**容器内任意命令（完整透传 argv）：`./dcrun.sh python -V`、`./dcrun.sh bash -lc 'echo "PWD=$(pwd)"; python -V'`（等价 `docker compose run --rm dev <命令>`；第一个参数可为服务名 `dev`（缺省）/ `app` / `v-push`；Agent / CI 非交互场景推荐） |
 | `make logs` | 跟随查看日志 |
 | `make push` | 在宿主机执行 `scripts/push-bundle.sh`，按 `scripts/manifest.txt` 清单打包并上传 bundle（参数透传：`make push ARGS="-y"`；需 Python 3.8+ 与 paramiko，脚本启动前会主动检查） |
 | `make v-push` | 在容器内执行 push（`enable_sync_tool` 时生成）：通过 compose 服务 `v-push`（profile=`v-push`，一次性 `--rm`、restart=no）运行 `scripts/push-bundle.sh`，宿主机无需 Python/paramiko（参数透传：`make v-push ARGS="-y"`） |
@@ -434,6 +435,16 @@ make up && make logs
 > `make run dev python app/test1.py`）；命令带 `-` 开头的参数时用 `--` 分隔，例如
 > `make run dev -- python -V`。
 >
+> **`make run` 的参数限制**：make 自身会先解析命令行，`run` 的透传只适用于
+> "简单命令"（各参数均为不含 `-` / 引号 / 分号 / `$` 的普通词）：
+> `make run dev python -V`（不带 `--`）会因 `-V` 被 make 当成自己的选项而报
+> "不适用的选项"；`bash -c '...'` 的 `-c`、引号、分号同理。三种正确写法：
+> 1. 简单命令 + `--` 分隔：`make run dev -- python -V`；
+> 2. 变量透传：`make run ARGS='bash -lc "echo hi; python -V"'`（注意 ARG 中的
+>    `$` 会被宿主机侧展开，需要容器内展开 `$` 的命令请用下一种写法）；
+> 3. **`./dcrun.sh`（推荐，完整透传 argv，无上述任何限制）**：
+>    `./dcrun.sh bash -lc 'echo "PWD=$(pwd)"; python -V'`。
+>
 > 容器默认以当前用户身份运行：Makefile 自动导出 `HOST_UID`/`HOST_GID`
 > （`$(id -u)` / `$(id -g)`），避免挂载目录出现 root 属主文件。临时需要
 > root 时：`make shell HOST_UID=0 HOST_GID=0`（命令行变量优先于默认值）。
@@ -448,10 +459,10 @@ install.sh 复制改名而来）包含
 
 | 目的 | 推荐命令（prod+dev / dev-only） |
 |------|------|
-| 查看 Python 版本 | `docker compose run --rm dev python -V` |
+| 查看 Python 版本 | `./dcrun.sh python -V` |
 | 执行 Python 脚本 | `make run dev python path/to/script.py`（等价 `docker compose run --rm dev python path/to/script.py`） |
 | 交互式 shell | `make shell` |
-| 运行测试 | `make test`（单个文件：`make run dev pytest -q tests/test_x.py`） |
+| 运行测试 | `make test`（单个文件：`./dcrun.sh pytest -q tests/test_x.py`） |
 | 静态检查 / 编译检查 | `make lint` / `make compile` |
 | 启动应用 / 查看日志 | `make up` / `make logs` |
 | 前端离线依赖 | `make npm-install`（target_codec 含 node24 时） |
@@ -464,6 +475,10 @@ install.sh 复制改名而来）包含
 - 仅 prod 镜像模式（`prod-only`）没有 ruff/pytest，一次性命令用
   `docker compose run --rm app python ...`；需要测试工具时重新构建并选择
   `prod+dev` 或 `dev-only`。
+- 非交互场景（Agent / CI）**推荐统一用 `./dcrun.sh <命令>`**（完整透传任意
+  参数，`python -V` / `bash -c '...'` / 含引号分号的命令都可用）；
+  `make run dev <命令>` 仅适合简单形式，带 `-` 参数 / 引号 / 分号时按上文
+  「`make run` 的参数限制」选择写法。
 
 ## 外挂服务
 
