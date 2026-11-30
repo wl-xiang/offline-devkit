@@ -215,7 +215,7 @@ src 包内**只有 `docker-compose.yml.tpl` 模板，不包含渲染后的
 `docker-run.sh` 只读挂载到
 容器 `/usr/local/bin/docker-run.sh`（覆盖镜像内 ENTRYPOINT 副本）；target_codec
 含 node24 时模板还会内置
-`${NPM_PACKAGES_DIR:-deps/packages}` 只读挂载；Oracle 为 `runtime_deps_only`
+`${NPM_PACKAGES_DIR:-./deps/packages}` 只读挂载；Oracle 为 `runtime_deps_only`
 模式时另有 `${ORACLE_CLIENT_DIR:-/opt/oracle/instantclient19}` 只读挂载。
 后两者都可在运行时用环境变量覆盖（`full` 模式客户端已打进镜像，不生成挂载）。
 
@@ -583,7 +583,9 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
    （默认项目根目录 `deps/packages/`，install.sh 创建该目录与占位
    `packages.gitkeep.json`）。compose 以
    只读卷挂载到容器 `/opt/npm-packages`：
-   `${NPM_PACKAGES_DIR:-deps/packages}:/opt/npm-packages:ro`。
+   `${NPM_PACKAGES_DIR:-./deps/packages}:/opt/npm-packages:ro`（相对值必须以
+   `./` 开头——compose 把裸相对路径如 `deps/packages` 当作命名卷，导致整份
+   compose 配置无效）。
 3. 离线安装依赖到 `/app`（项目根目录执行，二选一）：
    ```bash
    bash build.sh        # 一键加载：检测到 deps/packages/*.tgz 即容器内离线安装
@@ -600,7 +602,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
      （`make shell` 进入容器手动启动时需自行发布端口）。
 - 离线包目录不在项目根时：`export NPM_PACKAGES_DIR=/data/packages`，或
   `make npm-install NPM_PACKAGES_DIR=/data/packages`（Makefile 已导出该变量，
-  compose 会自动使用）。
+  compose 会自动使用；相对路径值必须以 `./` 开头，否则 compose 当作命名卷）。
 - `npm_packages`（`$` 分隔，如 `vite$webpack$webpack-cli$vue$react`）会在
   构建期以固定的官方源（`https://registry.npmjs.org`）全局安装，内网容器内
   可直接使用这些 CLI（如 `vite --version`）；`make check` 会检查离线包目录

@@ -100,7 +100,7 @@ scripts/devcontainer-builder/
 | `GO_VERSION` | `1.26` | 固定值（workflow 不再暴露） |
 | `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 node24） |
 | `NPM_REGISTRY` | `Official (npmjs.org)` | 固定为官方源（workflow 不再暴露） |
-| `NPM_PACKAGES_DIR` | `deps/packages` | Npm Download 产物目录，只读挂载到 `/opt/npm-packages`；相对值相对 docker/ 目录（compose 项目目录）解析，默认 docker/deps/packages（init-deps.sh 生成） |
+| `NPM_PACKAGES_DIR` | `deps/packages` | Npm Download 产物目录，只读挂载到 `/opt/npm-packages`；相对值相对 docker/ 目录（compose 项目目录）解析，默认 docker/deps/packages（init-deps.sh 生成）。compose/Makefile/.env 中的相对值自动补 `./` 前缀（compose 把裸相对路径当命名卷） |
 | `ENABLE_FE_FRAMEWORK` | `none` | 前端完整技术栈：`none` / `vue`。`vue` 自动启用 Node 24（npm+pnpm+npx），并只在 dev 镜像预装 Vue 3 + TypeScript + Vite Plus（含 `node_modules`，`make vue-init` 离线初始化到前端目录）；prod 镜像只保留后端依赖，静态产物由 nginx 托管 |
 | `ENABLE_EXTRA_SERVICES` | `none` | 外挂服务原始值透传（`none` / `nginx` / `postgres16` / `mysql8.4` / `mongo9` / `nginx + …`）；`enable_nginx` / `enable_postgres` / `enable_mysql` / `enable_mongo` 布尔由该原始值解析派生，含 DB 服务时 app 自动 depends_on（等待健康检查通过） |
 | `BUILD_DEV_IMAGE` | `true` | 是否构建 dev 镜像 |

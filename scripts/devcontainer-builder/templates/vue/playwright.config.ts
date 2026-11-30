@@ -12,7 +12,9 @@ export default defineConfig({
     launchOptions: { args: ["--no-sandbox"] },
   },
   webServer: {
-    command: "pnpm dev",
+    // 直调本地二进制（而非 pnpm dev）：pnpm 在 bind mount 场景可能因 store
+    // 校验触发联网重装，离线环境不可用；node_modules/.bin 随模板一起复制。
+    command: "./node_modules/.bin/vp dev",
     url: "http://127.0.0.1:5173",
     reuseExistingServer: !process.env.CI,
   },

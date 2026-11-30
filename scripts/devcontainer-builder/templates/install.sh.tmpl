@@ -660,6 +660,9 @@ mkdir -p "$APP_DIR_SRC"
 ok "已准备源码目录 $APP_DIR_SRC（compose 挂载为 /app）"
 if [ "{{SOURCE_LAYOUT}}" = "febe_separation" ]; then
     mkdir -p "$WEB_DIR_SRC"
+    # 预建 dist/ 产物目录：compose 挂载 ../web/dist 时若目录不存在，
+    # Docker 会以 root 属主自动创建，后续容器内非 root 用户构建无写权限
+    mkdir -p "$WEB_DIR_SRC/dist"
     ok "已准备前端目录 $WEB_DIR_SRC（打包产物输出到 $WEB_DIR_SRC/dist/，nginx 启用时由 nginx 托管）"
 fi
 if [ "$NEEDS_MAIN_PY" = "1" ] && [ ! -e "$APP_DIR_SRC/main.py" ]; then
@@ -703,7 +706,7 @@ if [ "{{NODE_ENABLED}}" = "1" ]; then
             note "npm 离线包目录为绝对路径 {{NPM_PACKAGES_DIR}}（需自行创建）"
             ;;
         *)
-            note "npm 离线包目录: docker/{{NPM_PACKAGES_DIR}}（bash docker/init-deps.sh 生成后放入 Npm Download 产物的 packages/ 内容）"
+            note "npm 离线包目录: docker/{{NPM_PACKAGES_DIR_DISPLAY}}（bash docker/init-deps.sh 生成后放入 Npm Download 产物的 packages/ 内容）"
             ;;
     esac
 fi

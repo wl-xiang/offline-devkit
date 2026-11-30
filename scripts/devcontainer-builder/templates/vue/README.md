@@ -4,14 +4,19 @@
 
 ## 命令
 
+推荐走项目根 Makefile 目标（容器内直调本地二进制，完全离线，不经 pnpm）：
+
 ```bash
-pnpm dev            # vp dev（Vite 开发服务器，0.0.0.0:5173）
-pnpm build          # vp build（产物 dist/，由 nginx 托管）
-pnpm exec vp check  # 格式化 + lint + 类型检查
-pnpm exec vp test   # Vitest 单元测试
-pnpm test:e2e       # Playwright E2E
-pnpm analyze        # 构建分析报告 dist/stats.html
+make vue-dev         # vp dev（Vite 开发服务器，0.0.0.0:5173）
+make vue-build       # vp build（产物 dist/，由 nginx 托管）
+make vue-check       # 格式化 + lint + 类型检查
+make vue-test        # Vitest 单元测试
+make vue-e2e         # Playwright E2E
+make shell           # 进入容器后可用 ./node_modules/.bin/vp analyze 生成构建分析
 ```
+
+注意：bind mount 场景下避免 `pnpm exec` / `pnpm run`（pnpm 可能因 store 路径
+校验触发联网重装依赖）；需要 pnpm 时先 `make shell` 在容器内使用。
 
 ## 技术栈
 
@@ -30,6 +35,7 @@ pnpm analyze        # 构建分析报告 dist/stats.html
 - 本项目的 `@playwright/test`（JS 版，前端 E2E 测试）与镜像内 pip 安装的
   `playwright`（Python 版，后端浏览器自动化）**版本对齐**，chromium 共用
   `/opt/ms-playwright` 的同一 revision，不会重复下载。
-- 项目内测试统一走 `pnpm exec playwright`（即 `pnpm test:e2e`）。
+- 项目内测试统一走本地二进制 `./node_modules/.bin/playwright test`
+  （`make vue-e2e` 即直调该命令）。
 - 全局命令 `playwright` 为 JS 版 CLI；镜像同时启用 pip Playwright 时，
   Python 版 CLI 为 `playwright-py`（如 `playwright-py codegen`）。
