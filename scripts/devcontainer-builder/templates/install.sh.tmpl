@@ -29,8 +29,8 @@
 #      去掉 .tpl 后缀的 docker-compose.yml（模板内 ${SRC_ROOT:-../{{APP_DIR}}/}
 #      与 ${SRC_ROOT_NAME:-app} 由 docker compose 运行时解析；compose 项目
 #      目录 = docker/，SRC_ROOT 相对 docker/ 解析，../ 即项目根）
-#   3. 把 Makefile / devcontainer.json（workflow 输入参数快照）安装到项目根，
-#      把 Dockerfile（联网重建版）/ Dockerfile.addon（离线补装，build.sh 引用）/
+#   3. 把 Makefile / dcrun.sh / devcontainer.json（workflow 输入参数快照）安装到
+#      项目根，把 Dockerfile（联网重建版）/ Dockerfile.addon（离线补装，build.sh 引用）/
 #      build.sh / docker-run.sh / init-deps.sh / .env.example 安装到
 #      INSTALL_PATH/docker/，requirements.txt 安装到应用源码目录
 #      （{{APP_DIR}}/requirements.txt），包内 scripts/（manifest.txt /
@@ -75,7 +75,8 @@ ${C_BOLD}用法:${C_RESET} bash $0 [--load | --no-load] [--load-target <dev|prod
        bash $0 --load-only [--load-target <dev|prod|app|all>]
 
 在项目根目录安装离线 devcontainer 开发环境：解压源码/模板包到临时目录，安装
-Makefile 与 devcontainer.json（workflow 输入参数快照）到项目根；Dockerfile
+Makefile 与 dcrun.sh（容器内任意命令透传执行）与 devcontainer.json（workflow
+输入参数快照）到项目根；Dockerfile
 （联网重建版）、Dockerfile.addon（离线补装）、build.sh、docker-run.sh、
 init-deps.sh、docker-compose.yml 与 .env.example 安装到 <项目根>/docker/；
 requirements.txt 安装到应用源码目录（{{APP_DIR}}/requirements.txt）；部署辅助
@@ -85,7 +86,8 @@ clean-images.sh（及其变量模板 scripts/.env.example）安装到 <项目根
 并准备应用源码目录（single_app={{APP_DIR}}/；febe_separation=api/ + web/）。
 
 ${C_BOLD}参数:${C_RESET}
-  INSTALL_PATH          项目根目录（必须已存在）。Makefile / AGENTS.md /
+  INSTALL_PATH          项目根目录（必须已存在）。Makefile / dcrun.sh /
+                        AGENTS.md /
                         devcontainer.json / .dockerignore / .gitignore 安装到
                         INSTALL_PATH；docker 相关文件安装到
                         <INSTALL_PATH>/docker/；快速上手说明安装为
@@ -411,6 +413,12 @@ if [ -e "$INSTALL_PATH/Makefile" ]; then
     echo "  请先移动/重命名后重试（如为旧版安装残留，确认无需保留后删除）。"
     fail=1
 fi
+# 项目根 dcrun.sh（容器内任意命令透传执行，补足 make run 的参数限制）
+if [ -e "$INSTALL_PATH/dcrun.sh" ]; then
+    err "$INSTALL_PATH/dcrun.sh 已存在，避免覆盖你自己的文件，安装终止。"
+    echo "  请先移动/重命名后重试（如为旧版安装残留，确认无需保留后删除）。"
+    fail=1
+fi
 # requirements.txt 安装到应用源码目录
 for pair in "${COPY_APP_FILES[@]}"; do
     dst_name=${pair##*:}
@@ -520,6 +528,13 @@ chmod 755 "$DOCKER_DIR/build.sh" "$DOCKER_DIR/docker-run.sh" "$DOCKER_DIR/init-d
 step "安装项目根 Makefile"
 cp "$DEST/Makefile" "$INSTALL_PATH/Makefile"
 ok "已创建 $INSTALL_PATH/Makefile"
+
+# dcrun.sh 安装到项目根：容器内任意命令一次性执行（完整透传 argv，补足
+# make run 无法透传 - 开头参数 / 引号 / 分号的限制）
+step "安装项目根 dcrun.sh"
+cp "$DEST/dcrun.sh" "$INSTALL_PATH/dcrun.sh"
+chmod 755 "$INSTALL_PATH/dcrun.sh"
+ok "已创建 $INSTALL_PATH/dcrun.sh（./dcrun.sh [服务] <命令...>，等价 docker compose run --rm）"
 
 # requirements.txt 安装到应用源码目录（联网重建版 Dockerfile 按
 # context = 项目根 COPY {{APP_DIR}}/requirements.txt）
@@ -721,6 +736,7 @@ else
 fi
 echo "启动: cd \"$INSTALL_PATH\" && ${C_GREEN}make check && make up && make logs${C_RESET}"
 echo "更多: make help（完整说明见 docs/DEVCONTAINER.md）"
+note "容器内执行任意命令: ./dcrun.sh bash -lc '...'（完整透传参数，等价 docker compose run --rm）"
 if [ "$COMPOSE_MODE" = "v1" ]; then
     note "已将 Makefile 的 COMPOSE 设为 docker-compose"
 elif [ "$COMPOSE_MODE" = "missing" ]; then
