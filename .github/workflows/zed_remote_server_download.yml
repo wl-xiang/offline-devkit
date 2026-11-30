@@ -59,7 +59,6 @@ jobs:
 
           API_BASE='https://api.github.com/repos/zed-industries/zed'
           RELEASE_JSON="$RUNNER_TEMP/zed_release.json"
-          META_FILE="$RUNNER_TEMP/zed_release_meta.md"
 
           fail() {
             {
@@ -120,13 +119,6 @@ jobs:
           if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             fail "release tag \`$tag\` 不符合 v<semver> 格式，无法解析语义化版本。"
           fi
-
-          # 保存 release 元数据（name + body），供后续 BUILD_NUMBER / COMMIT_SHA 解析兜底
-          {
-            jq -r '.name // ""' "$RELEASE_JSON"
-            echo
-            jq -r '.body // ""' "$RELEASE_JSON"
-          } > "$META_FILE"
 
           {
             echo ""
@@ -216,14 +208,11 @@ jobs:
       - name: Parse build info
         id: buildinfo
         env:
-          PLATFORM: ${{ inputs.platform }}
           TAG: ${{ steps.release.outputs.tag }}
           SEMVER: ${{ steps.release.outputs.semver }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          BINARY="work/zed-remote-server-linux-$PLATFORM"
-          META_FILE="$RUNNER_TEMP/zed_release_meta.md"
 
           fail() {
             {
@@ -236,63 +225,55 @@ jobs:
             exit 1
           }
 
+          # 完整版本串格式：<semver>+stable.<build_number>.<commit_sha>
+          # 数据来源（与官方 stable 客户端行为一致）：
+          # - Zed 官方客户端在构建时把 ZED_BUILD_ID（= release workflow 的 GITHUB_RUN_NUMBER）
+          #   和 ZED_COMMIT_SHA（= tag 指向的 commit）烘焙进 AppVersion，得到形如
+          #   1.20.2+stable.360.<sha> 的完整版本串（已用官方 v1.20.2 客户端 `--system-specs` 实测验证）；
+          # - Zed 客户端用 `zed-remote-server-stable-<AppVersion>` 这个文件名在远端
+          #   ~/.zed_server/ 下查找二进制，因此文件名必须使用同一完整版本串；
+          # - 注意：官方 stable 的 zed-remote-server `version` 子命令只输出纯 semver
+          #   （见 zed 仓库 crates/remote_server/src/server.rs 的 Commands::Version），
+          #   release 元数据（name/body）中也不含完整后缀，二者均无法作为解析来源。
           pattern='[0-9]+\.[0-9]+\.[0-9]+\+stable\.[0-9]+\.[0-9a-f]{40}'
           full_version=''
           source=''
 
-          # 1) 首选来源：运行二进制自身的 version 子命令。
-          #    Zed 客户端就是用二进制自报的版本串来匹配 ~/.zed_server/ 下的文件名，
-          #    这是与客户端行为最一致、最可信的来源。
-          #    runner 架构可能与目标架构不同（如下载 aarch64），必要时借助 qemu-user-static 执行。
-          set +e
-          version_out="$("$BINARY" version 2>&1)"
-          run_rc=$?
-          if [ "$run_rc" -ne 0 ]; then
-            qemu=''
-            for q in "qemu-$PLATFORM-static" "qemu-$PLATFORM"; do
-              if command -v "$q" >/dev/null 2>&1; then
-                qemu="$q"
-                break
-              fi
-            done
-            if [ -n "$qemu" ]; then
-              version_out="$("$qemu" "$BINARY" version 2>&1)"
-              run_rc=$?
-            fi
+          # 1) COMMIT_SHA：tag 指向的 commit（官方构建时烘焙进二进制的 sha）。
+          #    兼容 lightweight tag（object.type=commit）与 annotated tag（object.type=tag，需解引用）。
+          tag_ref="$(gh api "repos/zed-industries/zed/git/refs/tags/$TAG" \
+            --jq '{type: .object.type, sha: .object.sha}')" \
+            || fail "查询 tag \`$TAG\` 指向的对象失败。"
+          ref_type="$(jq -r '.type' <<<"$tag_ref")"
+          commit_sha="$(jq -r '.sha' <<<"$tag_ref")"
+          if [ "$ref_type" = 'tag' ]; then
+            commit_sha="$(gh api "repos/zed-industries/zed/git/tags/$commit_sha" --jq '.object.sha')" \
+              || fail "解引用 annotated tag \`$TAG\` 失败。"
           fi
-          set -e
-
-          if [ "$run_rc" -eq 0 ]; then
-            full_version="$(printf '%s\n' "$version_out" | grep -oE "$pattern" | head -n1 || true)"
-            if [ -n "$full_version" ]; then
-              source='远程服务器二进制的 version 输出'
-            fi
+          if ! [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            fail "tag \`$TAG\` 解析出的 commit sha 不合法：\`$commit_sha\`。"
           fi
 
-          # 2) 兜底来源：release 元数据（name/body）
-          if [ -z "$full_version" ]; then
-            full_version="$(grep -ohE "$pattern" "$META_FILE" | head -n1 || true)"
-            if [ -n "$full_version" ]; then
-              source='release 元数据（name/body）'
-            fi
+          # 2) BUILD_NUMBER：构建该 release 的官方 release workflow（push 到 tag 触发）的 run_number。
+          build_number="$(gh api "repos/zed-industries/zed/actions/runs?branch=$TAG&per_page=30" \
+            --jq '[.workflow_runs[]
+                   | select(.path == ".github/workflows/release.yml"
+                            and .event == "push"
+                            and .conclusion == "success")][0].run_number // empty')" \
+            || true
+          if [ -z "$build_number" ]; then
+            fail "未找到 tag \`$TAG\` 对应的成功 \`release.yml\` workflow run，无法获取官方 BUILD_NUMBER。"
+          fi
+          if ! [[ "$build_number" =~ ^[0-9]+$ ]]; then
+            fail "解析出的 BUILD_NUMBER 不合法：\`$build_number\`。"
           fi
 
-          if [ -z "$full_version" ]; then
-            fail "无法可靠解析 BUILD_NUMBER / COMMIT_SHA：
-          - 二进制 \`version\` 子命令执行失败或输出中没有形如 \`<semver>+stable.<build>.<sha>\` 的完整版本后缀（跨架构且无 qemu-user-static 时可能发生）；
-          - release 元数据（name/body）中也没有匹配该完整后缀的内容。
-          按要求不得猜测或生成不可靠的文件名，因此终止。"
+          # 3) 组装并校验完整版本串
+          full_version="$SEMVER+stable.$build_number.$commit_sha"
+          if ! [[ "$full_version" =~ ^$pattern$ ]]; then
+            fail "组装出的完整版本串不合法：\`$full_version\`。"
           fi
-
-          # 校验解析出的语义化版本与 release tag 一致，否则文件名不可靠
-          parsed_semver="${full_version%%+*}"
-          if [ "$parsed_semver" != "$SEMVER" ]; then
-            fail "解析出的版本号（$parsed_semver）与 release tag（$TAG → $SEMVER）不一致，无法可靠生成 Zed 客户端期望的文件名，终止。"
-          fi
-
-          build_number="${full_version#*+stable.}"
-          build_number="${build_number%%.*}"
-          commit_sha="${full_version##*.}"
+          source='官方 release workflow run_number + tag commit sha（与官方客户端烘焙的 AppVersion 一致）'
 
           echo "解析来源：$source"
           echo "完整版本串：$full_version"
