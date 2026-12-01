@@ -17,8 +17,9 @@
 # pull_policy=never + make up --no-build 不会触发任何联网。
 # 启动方式：镜像 ENTRYPOINT 为 docker-run.sh（默认进入 /app 后运行预置入口，
 # compose 已设定 working_dir 时不覆盖，如 make vue-* 的 -w /vue-target），
-# docker/docker-run.sh 已只读挂载覆盖镜像内副本，改它即可调整启动
-# 方式，无需重建镜像；enable_db 含 DB 服务时 app 自动 depends_on
+# app 服务以 /bin/sh 解释执行该脚本（部分宿主直接 execve 挂载脚本作 PID 1
+# 会立即静默退出），docker/docker-run.sh 已只读挂载覆盖镜像内副本，改它即可
+# 调整启动方式，无需重建镜像；enable_db 含 DB 服务时 app 自动 depends_on
 # 服务名 `db`（postgres16/mysql8.4/mongo9 在 compose 中的服务名统一固定为 db）。
 # DB 数据目录：bind mount 到项目根 ./volumes/（pgdata / mysqldata / mongodata），
 # 首次启动由 Docker 自动创建，备份/迁移直接拷贝目录。

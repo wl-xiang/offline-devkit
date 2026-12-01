@@ -5,15 +5,15 @@
 # SyntaxError、缺 paramiko 时执行到上传阶段才失败。
 if ! command -v python3 >/dev/null 2>&1; then
     echo "错误: 未找到 python3，无法运行 push-bundle.sh" >&2
-    echo "  方案1: 安装 Python 3.8+ 与 paramiko（python3 -m pip install paramiko）" >&2
-    echo "  方案2: 用容器内环境执行，宿主机无需 Python（需构建时勾选 enable_sync_tool）:" >&2
+    echo "  方案1（推荐，离线环境用这个）: 用容器内环境执行，宿主机无需 Python（需构建时勾选 enable_sync_tool）:" >&2
     echo "         make v-push ARGS=\"-y\"" >&2
+    echo "  方案2: 安装 Python 3.8+ 与 paramiko（python3 -m pip install paramiko，需外网）" >&2
     exit 1
 fi
 if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
     echo "错误: push-bundle.sh 需要 Python 3.8+（当前: $(python3 -V 2>&1)）" >&2
-    echo "  方案1: 升级 python3 并安装 paramiko（python3 -m pip install paramiko）" >&2
-    echo "  方案2: 用容器内环境执行（容器内置 Python 3.11 + paramiko）: make v-push ARGS=\"-y\"" >&2
+    echo "  方案1（推荐，离线环境用这个）: 用容器内环境执行（容器内置 Python 3.11 + paramiko）: make v-push ARGS=\"-y\"" >&2
+    echo "  方案2: 升级 python3 并安装 paramiko（需外网）" >&2
     exit 1
 fi
 skip_deps=0
@@ -22,8 +22,9 @@ for arg in "$@"; do
 done
 if [ "$skip_deps" = "0" ] && ! python3 -c 'import paramiko' >/dev/null 2>&1; then
     echo "错误: 缺少 Python 依赖 paramiko（push 通过 SFTP 上传 bundle）" >&2
-    echo "  方案1: 安装依赖: python3 -m pip install paramiko" >&2
-    echo "  方案2: 用容器内环境执行（镜像已内置 paramiko）: make v-push ARGS=\"-y\"" >&2
+    echo "  方案1（推荐，离线环境用这个）: 用容器内环境执行（镜像已内置 paramiko，宿主机无需任何 Python 依赖）:" >&2
+    echo "         make v-push ARGS=\"-y\"" >&2
+    echo "  方案2: 安装依赖: python3 -m pip install paramiko（需外网，与本套环境的离线约束冲突）" >&2
     exit 1
 fi
 exec python3 -- "$0" "$@"
@@ -431,7 +432,8 @@ def upload(cfg, local_files):
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     print(f"== 连接 {cfg['user']}@{cfg['host']}:{cfg['port']} (auth={cfg['auth_type']}) ==")
     connect_kwargs = {
-        "host": cfg["host"],
+        # 注意形参名是 hostname（paramiko 的 connect() 没有 host 形参）
+        "hostname": cfg["host"],
         "port": cfg["port"],
         "username": cfg["user"],
         "timeout": 15,

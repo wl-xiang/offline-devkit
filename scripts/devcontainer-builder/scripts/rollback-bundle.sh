@@ -144,8 +144,10 @@ fi
 rm -f "$make_log"
 
 # ---------- 5. 解压到临时目录（备份损坏在此暴露，尚未触碰项目根） ----------
+# -m --no-same-owner：不还原 mtime 与属主，避免 tar 因 chown/utime 失败
+# 以 exit 2 退出、在 set -eu 下让回滚静默中断（内容与权限位才是恢复关心的）
 tmp=$(mktemp -d)
-tar -xzf "$archive" -C "$tmp"
+tar -m --no-same-owner -xzf "$archive" -C "$tmp"
 
 # ---------- 6. 把当前同名条目备份为新 backup（可再次回滚） ----------
 # 同一分钟内多次执行时追加 _N 后缀，避免覆盖刚要恢复的那份 backup
@@ -184,7 +186,7 @@ while IFS= read -r entry; do
     rm -rf -- "$entry"
     mkdir -p -- "$(dirname "$entry")"
 done < "$restore_list"
-tar -xzf "$archive" -C "$PWD"
+tar -m --no-same-owner -xzf "$archive" -C "$PWD"
 
 printf '%s\n' "== rollback 完成: 已回滚到 $newest =="
 if [ -n "$backup" ]; then

@@ -19,8 +19,10 @@
 #     <项目路径>/bundles/）："最新"按 bundle 文件名中的时间戳判定
 #     （bundle_<项目名>_<mmdd-HHMM>.tgz），不依赖文件修改时间。
 #     bundle.meta 记录 BUNDLE_FILE / SHA256 / MANIFEST 等元信息，应用前强制
-#     校验：meta 与最新 bundle 文件名必须一致，且 SHA256 必须匹配，否则拒绝
-#     部署。meta 的 MANIFEST 字段是打包时的清单快照，与本地
+#     校验：meta 与要应用的 bundle 文件名必须一致（不一致或缺少 meta 时默认
+#     拒绝部署，加 --force 才允许跳过——避免"最新"判定被目录里混入的其它
+#     包名带偏后，完整性校验被静默跳过），且 SHA256 必须匹配，否则拒绝部署。
+#     meta 的 MANIFEST 字段是打包时的清单快照，与本地
 #     scripts/manifest.txt 不一致时仅告警（以本地清单为准）。
 #     目标路径由 scripts/manifest.txt 决定（目录条目以 / 结尾，保留相对项目
 #     根的路径结构，如 app/、api/、nginx/default.conf 等）——不再固定替换
@@ -63,12 +65,15 @@ bundles/backups/backup_<时间戳>.tgz；完成后请手动 make up 上线。
   -y, --yes         跳过交互确认直接执行
   -c, --clean       保留最新一份 bundle_*.tgz，删除其余
       --clean-all   删除全部 bundle_*.tgz 与遗留 sync.env
+  -f, --force       bundle.meta 缺失或与要应用的 bundle 不一致时仍继续
+                    （默认拒绝部署；仅建议显式指定 bundle 路径时使用）
   -h, --help        显示本帮助并退出
 
 示例:
   bash scripts/apply-bundle.sh                        # 常规部署：最新 bundle -> 清单条目
   bash scripts/apply-bundle.sh bundles/bundle_xxx.tgz # 应用指定的 bundle
   bash scripts/apply-bundle.sh -y                     # 自动确认，直接部署
+  bash scripts/apply-bundle.sh -y -f                  # 自动确认并跳过 meta 校验
   bash scripts/apply-bundle.sh -c                     # bundles/ 瘦身：只保留最新一份 bundle
   bash scripts/apply-bundle.sh --clean-all            # 清空所有 bundle
 USAGE
@@ -112,12 +117,14 @@ confirm() {
 assume_yes=0
 do_clean=0
 do_clean_all=0
+force=0
 bundle_path=""
 while [ "$#" -gt 0 ]; do
     case $1 in
         -y|--yes)    assume_yes=1 ;;
         -c|--clean)  do_clean=1 ;;
         --clean-all) do_clean_all=1 ;;
+        -f|--force)  force=1 ;;
         -h|--help)   usage; exit 0 ;;
         --)          shift; break ;;
         -*)          die "未知参数: $1（用 -h 查看用法）" ;;
@@ -236,6 +243,8 @@ else
 fi
 
 # 2. bundle.meta 完整性校验（文件名一致性 + SHA256）
+# meta 与要应用的 bundle 不一致 / 缺少 meta 时默认拒绝（--force 才跳过），
+# 防止目录里混入其它项目名的包时完整性校验被静默跳过
 command -v sha256sum >/dev/null 2>&1 || die "缺少 sha256sum 命令（coreutils）"
 meta_checked=0
 if [ -f "$BUNDLES_DIR/$META_FILE" ]; then
@@ -249,11 +258,15 @@ if [ -f "$BUNDLES_DIR/$META_FILE" ]; then
             die "SHA256 校验失败: bundle=$digest meta=$meta_sha（传输可能损坏或不完整，请重新 push）"
         fi
         meta_checked=1
+    elif [ "$force" -eq 1 ]; then
+        printf '%s\n' "!! $META_FILE 记录的是 $meta_bundle，与要应用的 bundle($newest) 不一致（--force 已跳过 meta 校验）"
     else
-        printf '%s\n' "!! $META_FILE 记录的是 $meta_bundle，与要应用的 bundle($newest) 不一致，跳过 meta 校验"
+        die "$META_FILE 记录的是 $meta_bundle，与要应用的 bundle($newest) 不一致（完整性无法校验，默认拒绝部署；确要继续请加 --force）"
     fi
+elif [ "$force" -eq 1 ]; then
+    printf '%s\n' "!! 缺少 $BUNDLES_DIR/$META_FILE（--force 已跳过 meta 校验，完整性仅靠解压验证）"
 else
-    printf '%s\n' "!! 缺少 $BUNDLES_DIR/$META_FILE，跳过 meta 校验（完整性仅靠解压验证）"
+    die "缺少 $BUNDLES_DIR/$META_FILE，无法校验 bundle 完整性（默认拒绝部署，请重新 push 生成 meta；确要继续请加 --force）"
 fi
 
 # 3. 读取清单：优先本地 scripts/manifest.txt，缺失时回退 meta 的 MANIFEST 快照
@@ -325,8 +338,11 @@ fi
 rm -f "$make_log"
 
 # 6. 解压到临时目录（bundle 损坏在此暴露，尚未触碰项目根）
+# -m --no-same-owner：不还原 mtime 与属主——bundle 内 uid/gid 与当前身份不一致
+# 或文件系统不允许 utime 时，GNU tar 会报 Cannot change ownership / 无法 utime
+# 并以 exit 2 退出，在 set -eu 下会让脚本静默中断；内容与权限位才是部署关心的
 tmp=$(mktemp -d)
-tar -xzf "$archive" -C "$tmp"
+tar -m --no-same-owner -xzf "$archive" -C "$tmp"
 
 # push-bundle.sh 打包的是清单条目的相对路径（无包裹目录）；历史 src/ 包仅
 # 有一个顶层目录 src/ 时进入该目录按其内容处理

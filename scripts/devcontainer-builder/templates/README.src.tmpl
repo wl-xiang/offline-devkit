@@ -112,9 +112,12 @@ make down         # 停止
   （如 `SRC_ROOT=/path/to/app docker compose up`），或直接改
   `docker/docker-compose.yml`。
 - app 服务的启动方式由镜像 ENTRYPOINT（`docker-run.sh`）承载：默认 `cd /app`
-  后运行预置入口（python main.py / go run main.go）。`docker/docker-run.sh`
-  已只读挂载覆盖镜像内副本，改它即可调整启动命令，无需重建镜像；
-  `docker compose run --rm app <命令>` 会透传执行命令（临时调试用）。
+  后运行预置入口（python main.py / go run main.go）。compose 的
+  `entrypoint: ["/bin/sh", "/usr/local/bin/docker-run.sh"]` 用 /bin/sh 解释
+  执行该脚本（部分宿主环境直接 execve 挂载脚本作 PID 1 会静默退出）。
+  `docker/docker-run.sh` 已只读挂载覆盖镜像内副本，改它即可调整启动命令，
+  无需重建镜像；`docker compose run --rm app <命令>` 会透传执行命令（临时
+  调试用）。
 - **两个 Dockerfile 各司其职**：`docker/Dockerfile` 是联网重建版（compose
   build / `make build` 使用，context = 项目根，COPY 应用源码目录内的
   `requirements.txt`，需外网）；`docker/Dockerfile.addon` 是离线补装版
@@ -152,8 +155,10 @@ make down         # 停止
   （离线安装头由 `bash docker/init-deps.sh` 生成，`--find-links=./` 自动指向
   deps/wheels/ 所在目录；此方式装进容器可写层，重建容器后失效，持久生效仍需
   build.sh）。
-- `make build` 需要联网（apt/pip 源），离线机器请勿使用；镜像请统一通过
-  `devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz` 导入。
+- `make build` 需要联网（apt/pip 源），且默认直接拒绝执行（离线防呆）——确认在
+  联网机器上重建时用 `make build BUILD_ONLINE=1` 显式放行；离线机器请统一通过
+  `devcontainer-docker-images_{{ARCH}}_{{TS}}.tgz` 导入镜像，补装依赖用
+  `bash docker/build.sh`（见下文）。
 - **文件同步（manifest 驱动）**：`scripts/manifest.txt` 每行一个条目（目录以
   `/` 结尾），是 push / apply / rollback 的目标范围——打包、覆盖、备份、回滚
   只操作清单中的文件/目录，条目内部按项目根 `.gitignore` 过滤（如
@@ -199,8 +204,10 @@ make down         # 停止
   Python/paramiko，只需 Docker；项目根（含 `scripts/`、`scripts/.env`、`bundles/`）
   已挂载进容器。运行镜像 `{{SYNC_IMAGE}}` 为固定名（与 `image_prefix` /
   `image_tag` 无关，多套 devcontainer 共用），install.sh 导入镜像归档时若本机
-  已存在该镜像，只跳过这一个镜像的导入（其余镜像照常导入）。`make push` 仍是
-  宿主机直接执行（需 Python 3.8+ 与 paramiko）。
+  已存在该镜像，只跳过这一个镜像的导入（其余镜像照常导入）。`make push` 是
+  宿主机直接执行路径，需要宿主自备 Python 3.8+ 与 paramiko（联网安装，与本套
+  环境的离线约束冲突）——**内网离线环境请统一使用 `make v-push`**，
+  `make push` 仅在有外网且愿意安装 paramiko 的宿主机上使用。
 - `make check` 可离线自检镜像是否已导入、架构是否匹配。
 - `make help` 查看全部可用目标。
 {{VUE_NOTES}}{{DEV_TOOLS_NOTE}}
