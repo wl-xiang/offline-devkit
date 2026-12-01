@@ -1,0 +1,788 @@
+name: Generate Software Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      software:
+        description: '目标软件：zed | windterm'
+        type: choice
+        required: true
+        default: 'zed'
+        options:
+          - 'zed'
+          - 'windterm'
+      version:
+        description: '版本号，留空则自动使用最新 GA release。可带或不带 v 前缀（如 1.30.2 / v1.30.2）。注意：WindTerm 官方暂无 Linux aarch64 包。'
+        type: string
+        required: false
+        default: ''
+      platform:
+        description: '目标架构'
+        type: choice
+        required: true
+        default: 'amd64'
+        options:
+          - 'amd64'
+          - 'aarch64'
+      need_downloading:
+        description: '是否将软件包本体打进 artifact（不勾选可大幅减小 artifact 体积，安装时 install.sh 会自动从 release 页下载）'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    name: Build ${{ inputs.software }} installer (${{ inputs.platform }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          SOFTWARE_INPUT: ${{ inputs.software }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+          NEED_DOWNLOADING: ${{ inputs.need_downloading }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Generate Software Installer summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| software | \`$SOFTWARE_INPUT\` |"
+            echo "| version | \`$VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+            echo "| need_downloading | \`$NEED_DOWNLOADING\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Load software config
+        id: config
+        env:
+          SOFTWARE_INPUT: ${{ inputs.software }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          case "$SOFTWARE_INPUT" in
+            zed)
+              case "$PLATFORM" in
+                amd64)   vendor_arch='x86_64' ;;
+                aarch64) vendor_arch='aarch64' ;;
+                *)       fail "不支持的平台：\`$PLATFORM\`。" ;;
+              esac
+              {
+                echo "CFG_APP_ID=zed"
+                echo "CFG_APP_NAME=Zed"
+                echo "CFG_REPO=zed-industries/zed"
+                echo "CFG_TAG_PREFIX=v"
+                echo "CFG_ASSET_MATCH_MODE=exact"
+                echo "CFG_ASSET_NAME=zed-linux-$vendor_arch.tar.gz"
+                echo "CFG_ASSET_RE="
+              } >> "$GITHUB_ENV"
+              ;;
+            windterm)
+              case "$PLATFORM" in
+                amd64)   vendor_arch='x86_64|amd64' ;;
+                aarch64) vendor_arch='aarch64|arm64' ;;
+                *)       fail "不支持的平台：\`$PLATFORM\`。" ;;
+              esac
+              {
+                echo "CFG_APP_ID=windterm"
+                echo "CFG_APP_NAME=WindTerm"
+                echo "CFG_REPO=kingToolbox/WindTerm"
+                echo "CFG_TAG_PREFIX="
+                echo "CFG_ASSET_MATCH_MODE=regex"
+                echo "CFG_ASSET_NAME="
+                echo "CFG_ASSET_RE=$vendor_arch"
+              } >> "$GITHUB_ENV"
+              ;;
+            *) fail "不支持的软件：\`$SOFTWARE_INPUT\`。" ;;
+          esac
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          REPO: ${{ env.CFG_REPO }}
+          TAG_PREFIX: ${{ env.CFG_TAG_PREFIX }}
+        run: |
+          set -euo pipefail
+
+          API_BASE="https://api.github.com/repos/$REPO"
+          RELEASE_JSON="$RUNNER_TEMP/release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          # 查询 release JSON，输出 HTTP 状态码（不使用 -f，以便区分 404 与网络错误）
+          api_json() {
+            local code
+            code="$(curl -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_BASE/$1")" || code='000'
+            printf '%s' "$code"
+          }
+
+          auto='false'
+          if [ -z "${VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'version 为空，自动获取最新 GA（stable）release ...'
+            code="$(api_json 'releases/latest')"
+            case "$code" in
+              200) ;;
+              404) fail "\`$REPO\` 不存在任何 GA release（releases/latest 返回 404）。" ;;
+              *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
+            esac
+            tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+            semver="${tag#v}"
+            semver="${semver#V}"
+          else
+            semver="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
+            semver="${semver#v}"
+            semver="${semver#V}"
+            if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 version：\`$VERSION_INPUT\`。仅支持 GitHub Release 页面中的 GA 版本号（如 \`1.30.2\` 或 \`v1.30.2\`），不支持 prerelease/draft。"
+            fi
+            tag="$TAG_PREFIX$semver"
+            echo "查询 release $tag ..."
+            code="$(api_json "releases/tags/$tag")"
+            case "$code" in
+              200) ;;
+              404) fail "Release \`$tag\` 不存在。请到 https://github.com/$REPO/releases 检查版本号（仅支持 GA 版本）。" ;;
+              *)   fail "查询 release \`$tag\` 失败（HTTP $code）。" ;;
+            esac
+            tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+          fi
+
+          jq -e '.draft == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 draft，不支持。仅支持 GA 版本。'
+          jq -e '.prerelease == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 prerelease，不是 GA 版本，不支持。'
+
+          if [ "$tag" != "$TAG_PREFIX$semver" ]; then
+            fail "release tag \`$tag\` 不符合预期的 \`$TAG_PREFIX<semver>\` 格式，无法解析语义化版本。"
+          fi
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- Release tag：\`$tag\`"
+            echo "- 自动选择最新 GA 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Locate target asset
+        id: asset
+        env:
+          APP_ID: ${{ env.CFG_APP_ID }}
+          PLATFORM: ${{ inputs.platform }}
+          RELEASE_JSON: ${{ runner.temp }}/release.json
+          SEMVER: ${{ steps.release.outputs.semver }}
+          ASSET_MATCH_MODE: ${{ env.CFG_ASSET_MATCH_MODE }}
+          ASSET_NAME: ${{ env.CFG_ASSET_NAME }}
+          ASSET_RE: ${{ env.CFG_ASSET_RE }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          case "$ASSET_MATCH_MODE" in
+            exact)
+              url="$(jq -r --arg name "$ASSET_NAME" \
+                '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+                "$RELEASE_JSON")"
+              found="$ASSET_NAME"
+              ;;
+            regex)
+              # WindTerm：按 WindTerm_<ver>_Linux_Portable_<arch> 模式匹配
+              re="^WindTerm_${SEMVER//./\\.}_Linux_Portable_.*($ASSET_RE)"
+              found="$(jq -r --arg re "$re" \
+                '[.assets[] | select(.name | test($re))][0].name // empty' \
+                "$RELEASE_JSON")"
+              if [ -n "$found" ]; then
+                url="$(jq -r --arg name "$found" \
+                  '[.assets[] | select(.name == $name)][0].browser_download_url' \
+                  "$RELEASE_JSON")"
+              else
+                url=''
+              fi
+              ;;
+            *) fail "未知的 asset 匹配模式：\`$ASSET_MATCH_MODE\`。" ;;
+          esac
+
+          if [ -z "$url" ] || [ -z "$found" ]; then
+            available="$(jq -r '.assets[].name' "$RELEASE_JSON" | sed 's/^/  - /')"
+            fail "目标 asset 不在该 release 的 assets 中（software=$APP_ID platform=$PLATFORM）。
+          该 release 可用的 assets：
+          $available"
+          fi
+
+          # 通过扩展名判断包格式
+          case "$found" in
+            *.zip)    format='zip' ;;
+            *.tar.gz) format='targz' ;;
+            *)        fail "无法识别 asset \`$found\` 的包格式（仅支持 .zip / .tar.gz）。" ;;
+          esac
+
+          echo "找到目标 asset：$found"
+          echo "asset_name=$found" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "format=$format" >> "$GITHUB_OUTPUT"
+
+      - name: Download and extract
+        id: extract
+        env:
+          APP_ID: ${{ env.CFG_APP_ID }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          ARCHIVE_FORMAT: ${{ steps.asset.outputs.format }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          mkdir -p work/pkg
+          echo "下载 $ASSET_URL"
+          # 不带 Authorization：browser_download_url 会 302 到带签名的
+          # objects.githubusercontent.com，附带认证头反而可能破坏签名校验
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME" "$ASSET_URL"; then
+            fail "下载 asset \`$ASSET_NAME\` 失败（curl 退出码 $?）。"
+          fi
+
+          case "$ARCHIVE_FORMAT" in
+            targz)
+              tar -xzf "work/$ASSET_NAME" -C work/pkg \
+                || fail "解压 \`$ASSET_NAME\` 失败（不是有效的 tar.gz 或文件损坏）。"
+              ;;
+            zip)
+              unzip -q "work/$ASSET_NAME" -d work/pkg \
+                || fail "解压 \`$ASSET_NAME\` 失败（不是有效的 zip 或文件损坏）。"
+              ;;
+            *) fail "未知的包格式：\`$ARCHIVE_FORMAT\`。" ;;
+          esac
+
+          # 校验包内是单一顶层目录（zed → zed.app，WindTerm → WindTerm_<ver>）
+          top_entries="$(find work/pkg -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
+          if [ "$(printf '%s\n' "$top_entries" | wc -l)" -ne 1 ] \
+              || [ ! -d "work/pkg/$top_entries" ]; then
+            fail "包 \`$ASSET_NAME\` 顶层不是单一目录：
+          $top_entries"
+          fi
+          topdir="$top_entries"
+          echo "顶层目录：$topdir"
+
+          # 校验必备资源，并对关键二进制做 chmod +x 兜底（tar 包自带权限，zip 包可能丢失可执行位）
+          case "$APP_ID" in
+            zed)
+              entry_rel="zed.app/bin/zed"
+              extra_rels="zed.app/libexec/zed-editor"
+              desktop_rel="zed.app/share/applications/dev.zed.Zed.desktop"
+              icon_rel="zed.app/share/icons/hicolor/512x512/apps/zed.png"
+              ;;
+            windterm)
+              entry_rel="$topdir/WindTerm"
+              extra_rels="$topdir/vendors/lrzsz/rz $topdir/vendors/lrzsz/sz"
+              desktop_rel="$topdir/windterm.desktop"
+              icon_rel="$topdir/windterm.png"
+              ;;
+            *) fail "未知的软件：\`$APP_ID\`。" ;;
+          esac
+
+          if [ ! -f "work/pkg/$entry_rel" ]; then
+            fail "包内缺少主程序 \`$entry_rel\`，包结构可能已变化。"
+          fi
+          for rel in $extra_rels; do
+            if [ -f "work/pkg/$rel" ]; then
+              chmod +x "work/pkg/$rel"
+            fi
+          done
+          if [ ! -f "work/pkg/$desktop_rel" ] || [ ! -f "work/pkg/$icon_rel" ]; then
+            fail "包内缺少 desktop/icon 资源（desktop=\`$desktop_rel\`，icon=\`$icon_rel\`）。"
+          fi
+
+          chmod +x "work/pkg/$entry_rel"
+          if [ ! -x "work/pkg/$entry_rel" ]; then
+            fail "主程序 \`$entry_rel\` 不具备可执行权限。"
+          fi
+          ls -l "work/pkg/$entry_rel"
+          file "work/pkg/$entry_rel" || true
+
+          echo "entry_rel=$entry_rel" >> "$GITHUB_OUTPUT"
+          echo "extra_rels=$extra_rels" >> "$GITHUB_OUTPUT"
+          echo "topdir=$topdir" >> "$GITHUB_OUTPUT"
+          echo "desktop_rel=$desktop_rel" >> "$GITHUB_OUTPUT"
+          echo "icon_rel=$icon_rel" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble installer kit
+        id: assemble
+        env:
+          APP_ID: ${{ env.CFG_APP_ID }}
+          APP_NAME: ${{ env.CFG_APP_NAME }}
+          REPO: ${{ env.CFG_REPO }}
+          PLATFORM: ${{ inputs.platform }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          TAG: ${{ steps.release.outputs.tag }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          ARCHIVE_FORMAT: ${{ steps.asset.outputs.format }}
+          NEED_DOWNLOADING: ${{ inputs.need_downloading }}
+          TOPDIR: ${{ steps.extract.outputs.topdir }}
+          ENTRY_REL: ${{ steps.extract.outputs.entry_rel }}
+          EXTRA_RELS: ${{ steps.extract.outputs.extra_rels }}
+          ICON_REL: ${{ steps.extract.outputs.icon_rel }}
+          DESKTOP_REL: ${{ steps.extract.outputs.desktop_rel }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          folder="${APP_ID}-installer-${PLATFORM}-${SEMVER}"
+          mkdir -p "dist/$folder"
+
+          # ---------- 1. .desktop 模板：取包内自带 desktop，把 Exec/TryExec/Icon 微调为占位符，
+          #               安装时由 install.sh 替换为真实路径 ----------
+          desktop_src="work/pkg/$DESKTOP_REL"
+          mtspec=''
+          if [ "$APP_ID" = 'windterm' ]; then
+            # WindTerm 自带 desktop 未声明协议关联，补上 SSH 客户端常用 scheme
+            mtspec='x-scheme-handler/ssh;x-scheme-handler/sftp;x-scheme-handler/telnet;'
+          fi
+          awk '
+            {
+              line = $0
+              sub(/^Exec=[[:space:]]*[^[:space:]]+/, "Exec=@@APP_ENTRY@@", line)
+              sub(/^TryExec=[[:space:]]*[^[:space:]]+/, "TryExec=@@APP_ENTRY@@", line)
+              sub(/^Icon=.*/, "Icon=@@APP_ICON@@", line)
+              print line
+            }
+          ' "$desktop_src" > "dist/$folder/$APP_ID.desktop"
+          if [ -n "$mtspec" ] && ! grep -q '^MimeType=' "dist/$folder/$APP_ID.desktop"; then
+            awk -v mts="$mtspec" '
+              { print }
+              /^Keywords=/ && !done { print "MimeType=" mts; done = 1 }
+            ' "dist/$folder/$APP_ID.desktop" > "$RUNNER_TEMP/desktop.mimeType.tmp"
+            mv "$RUNNER_TEMP/desktop.mimeType.tmp" "dist/$folder/$APP_ID.desktop"
+          fi
+
+          # ---------- 2. 图标 ----------
+          cp "work/pkg/$ICON_REL" "dist/$folder/$APP_ID.png"
+
+          # ---------- 3. .mime.xml ----------
+          case "$APP_ID" in
+            zed)
+              cat > "dist/$folder/$APP_ID.mime.xml" <<'MIME_EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+            <mime-type type="x-scheme-handler/zed">
+              <comment>Zed editor link (zed://)</comment>
+            </mime-type>
+          </mime-info>
+          MIME_EOF
+              ;;
+            windterm)
+              cat > "dist/$folder/$APP_ID.mime.xml" <<'MIME_EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+            <mime-type type="x-scheme-handler/ssh">
+              <comment>Secure Shell link (ssh://)</comment>
+            </mime-type>
+            <mime-type type="x-scheme-handler/sftp">
+              <comment>SFTP link (sftp://)</comment>
+            </mime-type>
+            <mime-type type="x-scheme-handler/telnet">
+              <comment>Telnet link (telnet://)</comment>
+            </mime-type>
+          </mime-info>
+          MIME_EOF
+              ;;
+            *) fail "未知的软件：\`$APP_ID\`。" ;;
+          esac
+
+          # ---------- 4. install.sh：通用模板 + 占位符替换 ----------
+          cat > "$RUNNER_TEMP/install.sh.in" <<'INSTALL_EOF'
+          #!/usr/bin/env bash
+          # 本文件由 offline-devkit「Generate Software Installer」workflow 自动生成
+          # @@APP_NAME@@ @@APP_VERSION@@ (Linux @@PLATFORM@@) 一键安装脚本
+          set -euo pipefail
+
+          APP_ID='@@APP_ID@@'
+          APP_NAME='@@APP_NAME@@'
+          APP_VERSION='@@APP_VERSION@@'
+          PLATFORM='@@PLATFORM@@'
+          ARCHIVE_FILE='@@ARCHIVE_FILE@@'
+          ARCHIVE_URL='@@ARCHIVE_URL@@'
+          ARCHIVE_FORMAT='@@ARCHIVE_FORMAT@@'
+          ENTRY_REL='@@ENTRY_REL@@'
+          ICON_REL='@@ICON_REL@@'
+          CHMOD_RELS='@@CHMOD_RELS@@'
+
+          usage() {
+            cat <<USAGE
+          usage: ./install.sh <install_path>
+
+            <install_path>  安装位置（绝对路径，支持 ~ 前缀，如 ~/software/$APP_ID）。
+
+          行为：优先使用本目录已捆绑的 $ARCHIVE_FILE；若不存在则自动从
+          GitHub release 页面下载，解压到 <install_path>，并注册桌面菜单、
+          图标和 MIME 关联（写入 ~/.local 下）。
+          USAGE
+          }
+
+          fail() {
+            echo "install.sh: $*" >&2
+            exit 1
+          }
+
+          [ $# -eq 1 ] || { usage >&2; exit 2; }
+          case $1 in
+          -h | --help)
+            usage
+            exit 0
+            ;;
+          esac
+
+          install_path=$1
+          # 展开 ~ 前缀
+          install_path=${install_path/#\~/$HOME}
+          case $install_path in
+          /*) ;;
+          *) fail "install_path 必须是绝对路径（如 ~/software/$APP_ID 或 /opt/$APP_ID）" ;;
+          esac
+          # 该路径会写进桌面文件的 Exec 行，空格与 shell 特殊字符需转义，
+          # 这里直接拒绝它们以免出错（同 motty 安装脚本的做法）。
+          case $install_path in
+          *[!A-Za-z0-9_./+-]*) fail "install_path 仅允许字母、数字和 _ . / + -" ;;
+          esac
+          install_path=${install_path%/}
+
+          here=$(cd "$(dirname "$0")" && pwd)
+
+          # ---------- 1. 获取软件包：优先本地捆绑包，否则从 release 页下载 ----------
+          archive="$here/$ARCHIVE_FILE"
+          if [ -f "$archive" ]; then
+            echo "使用本地软件包：$archive"
+          else
+            echo "本地未找到 $ARCHIVE_FILE，开始从 release 页面下载："
+            echo "  $ARCHIVE_URL"
+            if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+                 -o "$archive" "$ARCHIVE_URL"; then
+              fail "下载软件包失败。可手动从 release 页面下载 $ARCHIVE_FILE 放到本脚本同目录后重试。"
+            fi
+          fi
+
+          # ---------- 2. 解压到 install_path ----------
+          mkdir -p "$install_path"
+          case "$ARCHIVE_FORMAT" in
+          targz)
+            tar -xzf "$archive" -C "$install_path" \
+              || fail "解压 $ARCHIVE_FILE 失败（不是有效的 tar.gz 或文件损坏）。"
+            ;;
+          zip)
+            command -v unzip >/dev/null 2>&1 \
+              || fail "系统缺少 unzip 命令，请先安装（如 apt install unzip）后重试。"
+            unzip -q -o "$archive" -d "$install_path" \
+              || fail "解压 $ARCHIVE_FILE 失败（不是有效的 zip 或文件损坏）。"
+            ;;
+          *)
+            fail "未知的包格式：$ARCHIVE_FORMAT"
+            ;;
+          esac
+
+          # ---------- 3. 可执行权限兜底 ----------
+          for rel in $CHMOD_RELS; do
+            if [ -f "$install_path/$rel" ]; then
+              chmod +x "$install_path/$rel"
+            fi
+          done
+
+          entry="$install_path/$ENTRY_REL"
+          [ -f "$entry" ] || fail "解压后未找到主程序 \`$entry\`，包结构可能已变化。"
+          chmod +x "$entry"
+          [ -x "$entry" ] || fail "主程序 \`$entry\` 不具备可执行权限。"
+
+          # ---------- 4. 安装图标 ----------
+          icon_src="$install_path/$ICON_REL"
+          [ -f "$icon_src" ] || fail "解压后未找到图标 \`$icon_src\`。"
+          data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+          icon_dir=$data_home/icons/hicolor/512x512/apps
+          mkdir -p "$icon_dir"
+          cp -f "$icon_src" "$icon_dir/$APP_ID.png"
+          chmod 644 "$icon_dir/$APP_ID.png"
+
+          # ---------- 5. 注册桌面菜单 ----------
+          applications_dir=$data_home/applications
+          mkdir -p "$applications_dir"
+          entry_abs=$(cd "$(dirname "$entry")" && pwd)/$(basename "$entry")
+          icon_png=$icon_dir/$APP_ID.png
+          sed -e "s|@@APP_ENTRY@@|$entry_abs|g" \
+            -e "s|@@APP_ICON@@|$icon_png|g" \
+            "$here/$APP_ID.desktop" >"$applications_dir/.$APP_ID.desktop.new"
+          chmod 644 "$applications_dir/.$APP_ID.desktop.new"
+          mv -f "$applications_dir/.$APP_ID.desktop.new" "$applications_dir/$APP_ID.desktop"
+
+          # ---------- 6. 注册 MIME 关联 ----------
+          mime_root=$data_home/mime
+          mkdir -p "$mime_root/packages"
+          cp -f "$here/$APP_ID.mime.xml" "$mime_root/packages/$APP_ID.xml"
+          chmod 644 "$mime_root/packages/$APP_ID.xml"
+
+          # ---------- 7. 刷新缓存（尽力而为） ----------
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q "$applications_dir" 2>/dev/null || true
+          fi
+          if command -v update-mime-database >/dev/null 2>&1; then
+            update-mime-database "$mime_root" 2>/dev/null || true
+          fi
+          if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$data_home/icons/hicolor" ]; then
+            gtk-update-icon-cache -q -t -f "$data_home/icons/hicolor" 2>/dev/null || true
+          fi
+
+          echo ""
+          echo "已安装 $APP_NAME $APP_VERSION (Linux $PLATFORM)"
+          echo "  程序位置：$install_path"
+          echo "  启动命令：$entry"
+          echo "  桌面菜单：$applications_dir/$APP_ID.desktop"
+          echo "  图标：$icon_dir/$APP_ID.png"
+          echo "  MIME：$mime_root/packages/$APP_ID.xml"
+          echo "若应用菜单中未出现，注销并重新登录即可。"
+          INSTALL_EOF
+
+          chmod_rels="$ENTRY_REL $EXTRA_RELS"
+          sed -e "s|@@APP_ID@@|$APP_ID|g" \
+              -e "s|@@APP_NAME@@|$APP_NAME|g" \
+              -e "s|@@APP_VERSION@@|$SEMVER|g" \
+              -e "s|@@PLATFORM@@|$PLATFORM|g" \
+              -e "s|@@ARCHIVE_FILE@@|$ASSET_NAME|g" \
+              -e "s|@@ARCHIVE_URL@@|$ASSET_URL|g" \
+              -e "s|@@ARCHIVE_FORMAT@@|$ARCHIVE_FORMAT|g" \
+              -e "s|@@ENTRY_REL@@|$ENTRY_REL|g" \
+              -e "s|@@ICON_REL@@|$ICON_REL|g" \
+              -e "s|@@CHMOD_RELS@@|$chmod_rels|g" \
+              "$RUNNER_TEMP/install.sh.in" > "dist/$folder/install.sh"
+          chmod +x "dist/$folder/install.sh"
+
+          # ---------- 5. README ----------
+          cat > "$RUNNER_TEMP/README.md.in" <<'README_EOF'
+          # @@APP_NAME@@ @@APP_VERSION@@ for Linux (@@PLATFORM@@)
+
+          由 offline-devkit「Generate Software Installer」workflow 生成。
+
+          - 来源仓库：https://github.com/@@REPO@@
+          - Release：@@TAG@@
+          - 软件包：@@ARCHIVE_URL@@
+
+          ## 目录内容
+
+          | 文件 | 说明 |
+          | --- | --- |
+          | `install.sh` | 一键安装脚本 |
+          | `@@APP_ID@@.desktop` | 桌面菜单模板（安装时动态替换 Exec/Icon） |
+          | `@@APP_ID@@.mime.xml` | MIME 关联模板 |
+          | `@@APP_ID@@.png` | 应用图标 |
+          | `@@ARCHIVE_FILE@@` | 软件包本体（生成 artifact 时勾选 need_downloading 才包含） |
+
+          ## 安装
+
+          ```bash
+          ./install.sh ~/software/@@APP_ID@@
+          ```
+
+          行为说明：
+
+          1. 优先使用本目录下已捆绑的 `@@ARCHIVE_FILE@@`；如果没有（生成 artifact 时未勾选
+             need_downloading），会自动从上面的 release 地址下载（需要网络，可用环境变量
+             `HTTPS_PROXY` 指定代理）。
+          2. 解压软件包到 `<install_path>` 并对关键二进制做 `chmod +x` 兜底。
+          3. 安装图标到 `~/.local/share/icons/hicolor/512x512/apps/`，生成桌面菜单
+             `~/.local/share/applications/@@APP_ID@@.desktop`，注册 MIME 关联
+             `~/.local/share/mime/packages/@@APP_ID@@.xml`，并尽力刷新桌面数据库缓存。
+          4. 若应用菜单中未出现新应用，注销并重新登录即可。
+
+          ## 卸载
+
+          ```bash
+          rm -rf ~/software/@@APP_ID@@
+          rm -f ~/.local/share/applications/@@APP_ID@@.desktop \
+                ~/.local/share/mime/packages/@@APP_ID@@.xml \
+                ~/.local/share/icons/hicolor/512x512/apps/@@APP_ID@@.png
+          update-desktop-database ~/.local/share/applications 2>/dev/null || true
+          update-mime-database ~/.local/share/mime 2>/dev/null || true
+          ```
+
+          ## 备注
+
+          - install_path 仅允许字母、数字和 `_ . / + -`（会写入桌面文件的 Exec 行）。
+          - 本包对应的软件包发布页不提供签名校验，请自行确认来源可信。
+          - 运行时依赖（图形库等）与官方包一致，遇到缺库报错请按提示安装对应系统库。
+          README_EOF
+          sed -e "s|@@APP_ID@@|$APP_ID|g" \
+              -e "s|@@APP_NAME@@|$APP_NAME|g" \
+              -e "s|@@APP_VERSION@@|$SEMVER|g" \
+              -e "s|@@PLATFORM@@|$PLATFORM|g" \
+              -e "s|@@REPO@@|$REPO|g" \
+              -e "s|@@TAG@@|$TAG|g" \
+              -e "s|@@ARCHIVE_FILE@@|$ASSET_NAME|g" \
+              -e "s|@@ARCHIVE_URL@@|$ASSET_URL|g" \
+              "$RUNNER_TEMP/README.md.in" > "dist/$folder/README.md"
+
+          # ---------- 6. 按需打包软件包本体 ----------
+          if [ "$NEED_DOWNLOADING" = 'true' ]; then
+            cp "work/$ASSET_NAME" "dist/$folder/$ASSET_NAME"
+            echo "need_downloading=true：软件包 \`$ASSET_NAME\` 已打进 artifact。"
+          else
+            echo "need_downloading=false：artifact 不含软件包本体，install.sh 会在安装时自动下载。"
+          fi
+
+          echo "最终结构："
+          find "dist/$folder" -maxdepth 1 -printf '  %f\n' | sort
+          du -sh "dist/$folder"
+
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.assemble.outputs.folder }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          APP_ID: ${{ env.CFG_APP_ID }}
+          APP_NAME: ${{ env.CFG_APP_NAME }}
+          REPO: ${{ env.CFG_REPO }}
+          PLATFORM: ${{ inputs.platform }}
+          NEED_DOWNLOADING: ${{ inputs.need_downloading }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          FOLDER: ${{ steps.assemble.outputs.folder }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 GA release）' ;;
+            false) auto_desc='否（使用输入的 version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          case "$NEED_DOWNLOADING" in
+            true)  dl_desc='是（软件包本体已打进 artifact）' ;;
+            *)     dl_desc='否（artifact 仅含安装器，install.sh 安装时自动下载软件包）' ;;
+          esac
+          artifact_name="${APP_ID}-installer-${PLATFORM}-${SEMVER}"
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 GA 版本" "$auto_desc"
+            row "实际解析到的 release tag" "$TAG"
+            row "目标 asset 名称" "$ASSET_NAME"
+            row "下载 URL" "$ASSET_URL"
+            row "是否打包软件包本体" "$dl_desc"
+            row "产物名称" "$artifact_name"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "### 📖 使用教程"
+              echo ""
+              echo "在本页面的 Artifacts 区域下载 \`$artifact_name\`（zip），解压后得到一个同名文件夹："
+              echo ""
+              echo '```text'
+              echo "$FOLDER/"
+              echo "├── install.sh          # 一键安装脚本"
+              echo "├── $APP_ID.desktop       # 桌面菜单模板"
+              echo "├── $APP_ID.mime.xml      # MIME 关联模板"
+              echo "├── $APP_ID.png           # 应用图标"
+              echo "├── README.md"
+              if [ "$NEED_DOWNLOADING" = 'true' ]; then
+                echo "└── $ASSET_NAME    # 软件包本体"
+              fi
+              echo '```'
+              echo ""
+              echo "一键安装（解压后在文件夹内执行）："
+              echo ""
+              echo '```bash'
+              echo "./install.sh ~/software/$APP_ID"
+              echo '```'
+              echo ""
+              echo "- 安装脚本优先使用文件夹内捆绑的软件包；未捆绑时（默认，不勾选 need_downloading）会自动从 release 页下载。"
+              echo "- 安装完成后应用菜单会出现 \`${APP_NAME}\`；未出现则注销重新登录。"
+              echo "- 卸载方法见文件夹内 README.md。"
+              echo ""
+              echo "**✅ 状态：成功。**"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
