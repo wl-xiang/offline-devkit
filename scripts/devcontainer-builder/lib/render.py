@@ -160,8 +160,8 @@ lint: check-dev ## ruff 静态检查
 compile: check-dev ## 字节码编译校验
 \t$(DEV_RUN) python -m compileall -q .
 
-test: check-dev ## 运行 pytest（无测试用例时视为通过）
-\t$(DEV_RUN) pytest -q; code=$$?; if [ $$code -eq 5 ]; then echo "    pytest 未收集到测试用例（exit 5），视为通过"; exit 0; fi; exit $$code
+test: check-dev ## 运行 pytest（无测试用例时视为通过；不写缓存目录）
+\t$(DEV_RUN) env PYTHONDONTWRITEBYTECODE=1 pytest -q -p no:cacheprovider; code=$$?; if [ $$code -eq 5 ]; then echo "    pytest 未收集到测试用例（exit 5），视为通过"; exit 0; fi; exit $$code
 
 """
 
@@ -213,18 +213,19 @@ _VUE_MAKE_TARGETS = """\
 VUE_PORT ?= 5173
 
 vue-init: check-dev ## 初始化 Vue 项目模板（从 dev 镜像 {{VUE_TEMPLATE_DIR}}，含 node_modules）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" dev bash -c 'set -e; \\
+\t$(COMPOSE) run --rm --no-deps --user "$(HOST_UID):$(HOST_GID)" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" dev bash -c 'set -e; \\
 \t\tif [ -f /vue-target/package.json ]; then \\
 \t\t\techo "    /vue-target/package.json 已存在，跳过 Vue 模板初始化"; exit 0; \\
 \t\tfi; \\
-\t\tcp -a {{VUE_TEMPLATE_DIR}}/. /vue-target/; \\
+\t\tcp -r {{VUE_TEMPLATE_DIR}}/. /vue-target/; \\
+\t\tchmod -R u+rwX /vue-target; \\
 \t\techo "    Vue 模板已初始化到 {{VUE_DIR}}/（容器内 /vue-target）"'
 
 vue-dev: check-dev ## 启动 Vue 开发服务器（Vite+ vp dev，宿主机 $(VUE_PORT) → 容器 5173）
 \t$(COMPOSE) run --rm -p "$(VUE_PORT):5173" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp dev --host 0.0.0.0'
 
-vue-check: check-dev ## Vue 项目检查（vp check：格式化 + lint + 类型检查）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp check'
+vue-check: check-dev ## Vue 项目检查（vp check：格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1 自动修复）
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp check$(if $(FIX), --fix,)'
 
 vue-build: check-dev ## 构建 Vue 生产静态产物到 {{VUE_DIR}}/dist（nginx 托管）
 \t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp build'
@@ -865,20 +866,28 @@ def render_src_dockerfile(p, staging):
 
 
 def _app_start_block(p):
-    """app 服务的启动方式：启动命令由镜像 ENTRYPOINT（docker-run.sh）承载，
+    """app 服务的启动方式：entrypoint 用 /bin/sh 解释执行 docker-run.sh，
     compose 置空 command 并挂载 docker/docker-run.sh 覆盖镜像内副本。
 
     镜像内已 COPY 一份 docker-run.sh 并设为 ENTRYPOINT；项目根的同名脚本由
     install.sh 安装、compose 只读挂载到同一路径，用户改 docker/docker-run.sh 即可调整
     启动方式（默认 cd /app 后运行预置入口），无需重建镜像。
+
+    为什么 entrypoint 用 /bin/sh 解释执行而不直接 execve 脚本：在部分宿主环境
+    （ext4 bind mount + 直接 execve 挂载脚本作 PID 1）下容器会立即静默退出
+    （exit 0、无日志、无限重启），由 /bin/sh 解释执行可规避该交互问题；
+    且与镜像内 execve 形式的行为一致（带参数时 docker-run.sh 透传 exec）。
     """
     return (
         "    # ---- 启动方式：镜像 ENTRYPOINT 为 /usr/local/bin/docker-run.sh ----\n"
         "    # 默认行为：cd /app 后运行预置入口（python main.py / go run main.go）。\n"
         "    # docker/docker-run.sh 已只读挂载到镜像内同一路径，直接改 docker/ 的\n"
-        "    # docker-run.sh 即可自定义启动方式（无需重建镜像）；command: [] 表示\n"
-        "    # 不向 ENTRYPOINT 追加参数。临时调试可透传命令：\n"
+        "    # docker-run.sh 即可自定义启动方式（无需重建镜像）；entrypoint 用\n"
+        "    # /bin/sh 解释执行挂载脚本（部分宿主直接 execve 挂载脚本作 PID 1 会\n"
+        "    # 静默退出），command: [] 表示不向 ENTRYPOINT 追加参数。临时调试可\n"
+        "    # 透传命令：\n"
         "    #   docker compose run --rm app <命令>   # docker-run.sh 会 exec 该命令\n"
+        "    entrypoint: [\"/bin/sh\", \"/usr/local/bin/docker-run.sh\"]\n"
         "    command: []\n"
     )
 
@@ -1479,7 +1488,7 @@ def _vue_readme_section(p):
 ```bash
 make vue-init     # 复制模板（含 node_modules）到 {p.vue_dir}/，已存在 package.json 时跳过
 make vue-dev      # vp dev --host 0.0.0.0（宿主机 5173）
-make vue-check    # vp check（格式化 + lint + 类型检查）
+make vue-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1 自动修复）
 make vue-build    # vp build，静态产物输出到 {p.vue_dir}/dist
 make vue-test     # vp test（Vitest）
 make vue-e2e      # Playwright E2E（chromium 已内置）
@@ -1507,7 +1516,7 @@ def _vue_readme_quickstart(p):
         f"{p.vue_dir}/，已存在 package.json 时跳过\n"
         "make vue-dev      # 启动开发服务器（宿主机 5173）\n"
         f"make vue-build    # 生产构建，产物 {p.vue_dir}/dist（nginx 托管）\n"
-        "make vue-check    # vp check（格式化 + lint + 类型检查）\n"
+        "make vue-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1）\n"
         "make vue-test     # Vitest 单元测试\n"
         "make vue-e2e      # Playwright E2E（chromium 已内置）\n"
     )
@@ -1521,7 +1530,8 @@ def _vue_readme_notes(p):
         f"- **Vue 前端命令**（`enable_fe_framework=vue`，仅 dev 镜像）："
         f"`make vue-init` 初始化模板到 `{p.vue_dir}/`（含 node_modules）、"
         "`make vue-dev` 启动开发服务器（宿主机 5173）、`make vue-check` 做格式化/"
-        "lint/类型检查、`make vue-build` 生产构建（产物 "
+        "lint/类型检查（vp check 含格式化门禁，新代码首次报格式问题时执行"
+        " `make vue-check FIX=1` 自动修复）、`make vue-build` 生产构建（产物 "
         f"`{p.vue_dir}/dist`，nginx 托管）、`make vue-test` 跑 Vitest、"
         "`make vue-e2e` 跑 Playwright E2E（chromium 已内置）。详见下文"
         "「Vue 前端技术栈」。\n"

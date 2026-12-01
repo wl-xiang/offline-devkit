@@ -707,15 +707,18 @@ if [ "{{FRAMEWORK_ENABLED}}" = "1" ] && [ "{{FRAMEWORK_MODE}}" = "pack_in_artifa
     ok "已安装 $FW_VENDOR_DIR（容器内 /{{VENDOR_BASE_DIR}}/{{FRAMEWORK_VENDOR_DIR}}/{{FRAMEWORK_VENDOR_LABEL}}-$FW_VER/，引用其 dist/ 静态资源）"
 fi
 
-# npm 离线包目录不再默认创建（deps/ 已交由 docker/init-deps.sh 按需生成），
-# 仅提示位置；产物由 Npm Download Action 解压后放入该目录。
+# npm 离线包目录不再默认放入产物，但 compose 声明了 ${NPM_PACKAGES_DIR:-./deps/packages}
+# 只读挂载——目录不存在时 docker 会在启动时以 root 自动创建它（属主/权限不受控，
+# 且在项目里留下意外产物）。这里预创建空目录占位（.gitignore 已忽略 docker/deps/），
+# 内容仍由 init-deps.sh / Npm Download Action 按需放入。
 if [ "{{NODE_ENABLED}}" = "1" ]; then
     case "{{NPM_PACKAGES_DIR}}" in
         /*)
             note "npm 离线包目录为绝对路径 {{NPM_PACKAGES_DIR}}（需自行创建）"
             ;;
         *)
-            note "npm 离线包目录: docker/{{NPM_PACKAGES_DIR_DISPLAY}}（bash docker/init-deps.sh 生成后放入 Npm Download 产物的 packages/ 内容）"
+            mkdir -p "$DOCKER_DIR/{{NPM_PACKAGES_DIR_DISPLAY}}"
+            ok "已创建 npm 离线包挂载目录 $DOCKER_DIR/{{NPM_PACKAGES_DIR_DISPLAY}}/（空目录占位，放入 Npm Download 产物或 bash docker/init-deps.sh 生成）"
             ;;
     esac
 fi

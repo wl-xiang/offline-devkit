@@ -309,7 +309,8 @@ def build_markdown(p, results):
                + ("，创建 `nginx/` 配置模板目录" if p.enable_nginx else "") + "。")
     out.append("")
     out.append(f"3. 离线自检（回到**项目根目录**执行，确认镜像已导入、架构匹配；"
-               "启动命令由镜像 ENTRYPOINT 的 docker-run.sh 承载，默认 cd /app 后"
+               "启动命令由镜像 ENTRYPOINT 的 docker-run.sh 承载（compose 以"
+               " /bin/sh 解释执行），默认 cd /app 后"
                f"运行 {'python main.py' if p.python_enabled else 'go run main.go'}）:")
     out.append("")
     out.append("```bash")
