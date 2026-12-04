@@ -1,0 +1,3 @@
+# pnpm 11+ 默认禁止依赖执行构建脚本；@parcel/watcher 需要安装原生预编译二进制。
+allowBuilds:
+  "@parcel/watcher": true

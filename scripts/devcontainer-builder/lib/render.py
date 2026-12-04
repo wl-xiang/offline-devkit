@@ -19,6 +19,7 @@ from .params import (
     NPM_PACKAGES_CONTAINER_DIR,
     Params,
     PYTHON_VERSION,
+    REACT_GLOBAL_CLI_PACKAGES,
     SYNC_BASE_IMAGE,
     SYNC_CONTAINER_HOME,
     SYNC_CONTAINER_WORKDIR,
@@ -202,43 +203,63 @@ npm-version: check-dev ## 查看容器内 node / npm 版本
 
 _NPM_PHONY = "npm-install npm-version "
 
-# Vue 前端技术栈（enable_fe_framework=vue）：make 目标。Vue 依赖只安装在 dev
-# 镜像，项目模板固定在镜像内 VUE_TEMPLATE_DIR（含 node_modules），
-# make vue-init 离线复制到前端目录 web/（enable_fe_framework=vue 时
-# source_layout 联动 febe_separation，前端代码固定放 web/）。
+# 前端完整技术栈（enable_fe_framework=vue/react）：make 目标。依赖只安装在 dev
+# 镜像，项目模板固定在镜像内 <LANG>_TEMPLATE_DIR（含 node_modules），
+# make <lang>-init 离线复制到前端目录 web/（source_layout 联动 febe_separation）。
 # 目标统一调 node_modules/.bin/ 下的本地二进制（而非 pnpm exec / pnpm run）：
 # 避免复制到 bind mount 后 pnpm 因 store/virtual-store 路径校验不通过触发
 # 联网重装——本地二进制直调可保证完全离线。
-_VUE_MAKE_TARGETS = """\
-VUE_PORT ?= 5173
+_FE_MAKE_TARGETS = """\
+{{FE_UPPER}}_PORT ?= 5173
 
-vue-init: check-dev ## 初始化 Vue 项目模板（从 dev 镜像 {{VUE_TEMPLATE_DIR}}，含 node_modules）
-\t$(COMPOSE) run --rm --no-deps --user "$(HOST_UID):$(HOST_GID)" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" dev bash -c 'set -e; \\
-\t\tif [ -f /vue-target/package.json ]; then \\
-\t\t\techo "    /vue-target/package.json 已存在，跳过 Vue 模板初始化"; exit 0; \\
+{{FE_LANG}}-init: check-dev ## 初始化 {{FE_TITLE}} 项目模板（从 dev 镜像 {{FE_TEMPLATE_DIR}}，含 node_modules）
+\t$(COMPOSE) run --rm --no-deps --user "$(HOST_UID):$(HOST_GID)" -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" dev bash -c 'set -e; \\
+\t\tif [ -f {{FE_TARGET_DIR}}/package.json ]; then \\
+\t\t\techo "    {{FE_TARGET_DIR}}/package.json 已存在，跳过 {{FE_TITLE}} 模板初始化"; exit 0; \\
 \t\tfi; \\
-\t\tcp -r {{VUE_TEMPLATE_DIR}}/. /vue-target/; \\
-\t\tchmod -R u+rwX /vue-target; \\
-\t\techo "    Vue 模板已初始化到 {{VUE_DIR}}/（容器内 /vue-target）"'
+\t\tcp -r {{FE_TEMPLATE_DIR}}/. {{FE_TARGET_DIR}}/; \\
+\t\tchmod -R u+rwX {{FE_TARGET_DIR}}; \\
+\t\techo "    {{FE_TITLE}} 模板已初始化到 {{FE_DIR}}/（容器内 {{FE_TARGET_DIR}}）"'
 
-vue-dev: check-dev ## 启动 Vue 开发服务器（Vite+ vp dev，宿主机 $(VUE_PORT) → 容器 5173）
-\t$(COMPOSE) run --rm -p "$(VUE_PORT):5173" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp dev --host 0.0.0.0'
+{{FE_LANG}}-dev: check-dev ## 启动 {{FE_TITLE}} 开发服务器（Vite+ vp dev，宿主机 $({{FE_UPPER}}_PORT) → 容器 5173）
+\t$(COMPOSE) run --rm -p "$({{FE_UPPER}}_PORT):5173" -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" -w {{FE_TARGET_DIR}} dev bash -c './node_modules/.bin/vp dev --host 0.0.0.0'
 
-vue-check: check-dev ## Vue 项目检查（vp check：格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1 自动修复）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp check$(if $(FIX), --fix,)'
+{{FE_LANG}}-check: check-dev ## {{FE_TITLE}} 项目检查（vp check：格式化 + lint + 类型检查；首次报格式问题时用 make {{FE_LANG}}-check FIX=1 自动修复）
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" -w {{FE_TARGET_DIR}} dev bash -c './node_modules/.bin/vp check$(if $(FIX), --fix,)'
 
-vue-build: check-dev ## 构建 Vue 生产静态产物到 {{VUE_DIR}}/dist（nginx 托管）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp build'
+{{FE_LANG}}-build: check-dev ## 构建 {{FE_TITLE}} 生产静态产物到 {{FE_DIR}}/dist（nginx 托管）
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" -w {{FE_TARGET_DIR}} dev bash -c './node_modules/.bin/vp build'
 
-vue-test: check-dev ## 运行 Vue 单元测试（Vite+ vp test / Vitest）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp test --run --passWithNoTests'
+{{FE_LANG}}-test: check-dev ## 运行 {{FE_TITLE}} 单元测试（Vite+ vp test / Vitest）
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" -w {{FE_TARGET_DIR}} dev bash -c './node_modules/.bin/vp test --run --passWithNoTests'
 
-vue-e2e: check-dev ## 运行 Playwright E2E（chromium 已内置 /opt/ms-playwright）
-\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/playwright test'
+{{FE_LANG}}-e2e: check-dev ## 运行 Playwright E2E（chromium 已内置 /opt/ms-playwright）
+\t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:{{FE_TARGET_DIR}}" -w {{FE_TARGET_DIR}} dev bash -c './node_modules/.bin/playwright test'
 
 """
 
-_VUE_PHONY = "vue-init vue-dev vue-check vue-build vue-test vue-e2e "
+
+def _fe_make_targets(p):
+    if not p.fe_enabled:
+        return ""
+    title = "Vue" if p.vue_enabled else "React"
+    return _sub(_FE_MAKE_TARGETS, {
+        "FE_LANG": p.fe_lang,
+        "FE_UPPER": p.fe_lang.upper(),
+        "FE_TITLE": title,
+        "FE_DIR": p.fe_dir,
+        "FE_TARGET_DIR": f"/{p.fe_lang}-target",
+        "FE_TEMPLATE_DIR": p.fe_template_dir,
+    })
+
+
+def _fe_phony(p):
+    if not p.fe_enabled:
+        return ""
+    return " ".join(
+        f"{p.fe_lang}-{action}"
+        for action in ("init", "dev", "check", "build", "test", "e2e")
+    ) + " "
 
 # Dockerfile.addon 中基于现有镜像的阶段（离线补装 Python 包，配合 build.sh）。
 # requirements.txt 只在含有真实包名（非选项/注释/空行）时才按清单安装，
@@ -429,14 +450,26 @@ def _base_mapping(p):
         "NPM_MAKE_TARGETS": _npm_make_targets(p),
         "NPM_PHONY": _NPM_PHONY if (p.enable_node and p.dev_tools_enabled) else "",
         "NPM_CHECK": _npm_check(p),
-        # ---- 前端完整技术栈（enable_fe_framework=vue，仅 dev 镜像） ----
+        # ---- 前端完整技术栈（enable_fe_framework=vue/react，仅 dev 镜像） ----
         "FE_FRAMEWORK": p.fe_framework,
+        "FE_ENABLED": "1" if p.fe_enabled else "0",
+        "FE_LANG": p.fe_lang,
+        "FE_UPPER": p.fe_lang.upper(),
+        "FE_TITLE": "Vue" if p.vue_enabled else ("React" if p.react_enabled else ""),
+        "FE_DIR": p.fe_dir,
+        "FE_TARGET_DIR": f"/{p.fe_lang}-target" if p.fe_enabled else "",
+        "FE_STACK_NAME": p.fe_stack_name,
+        "FE_TEMPLATE_DIR": p.fe_template_dir,
+        "FE_GITIGNORE_BLOCK": _fe_gitignore_block(p),
+        "FE_DOCKERIGNORE_BLOCK": _fe_dockerignore_block(p),
+        # 兼容既有模板/调用的 Vue 变量；React 使用上方 FE_* 变量。
         "VUE_ENABLED": "1" if p.vue_enabled else "0",
+        "REACT_ENABLED": "1" if p.react_enabled else "0",
         "VUE_DIR": p.vue_dir,
         "VUE_STACK_NAME": VUE_STACK_NAME,
         "VUE_TEMPLATE_DIR": VUE_TEMPLATE_DIR,
-        "VUE_GITIGNORE_BLOCK": _vue_gitignore_block(p),
-        "VUE_DOCKERIGNORE_BLOCK": _vue_dockerignore_block(p),
+        "VUE_GITIGNORE_BLOCK": _fe_gitignore_block(p, "vue"),
+        "VUE_DOCKERIGNORE_BLOCK": _fe_dockerignore_block(p, "vue"),
         # ---- 前端框架（Bootstrap / Tailwind CSS）----
         "FRAMEWORK_ENABLED": "1" if p.framework_enabled else "0",
         "FRAMEWORK_NAME": FRAMEWORK_NAMES[p.framework_name],
@@ -736,10 +769,10 @@ def _npm_make_targets(p):
 
 
 def _npm_check(p):
-    if p.vue_enabled:
+    if p.fe_enabled:
         return (
-            '\t@echo "  OK    Vue 前端模板: /opt/vue-template'
-            '（make vue-init 初始化到前端目录，含 node_modules）"\n'
+            f'\t@echo "  OK    {p.fe_framework} 前端模板: {p.fe_template_dir}'
+            f'（make {p.fe_lang}-init 初始化到前端目录，含 node_modules）"\n'
         )
     if not p.enable_node:
         return ""
@@ -753,24 +786,30 @@ def _npm_check(p):
     )
 
 
-def _vue_block(p):
-    """Vue 前端技术栈块（enable_fe_framework=vue）。
+def _fe_block(p):
+    """当前前端预设的 Dockerfile 块（vue/react），只插入 dev 镜像阶段。
 
-    只插入 dev 镜像阶段：全局 CLI + 预构建 /opt/vue-template（含 node_modules）。
-    prod 镜像保持只含后端依赖，前端静态产物由 nginx 托管。
-
-    @playwright/test 不走 VUE_GLOBAL_CLI_PACKAGES：由 Dockerfile.vue.tmpl
-    检测镜像内 pip 版 playwright 并按同一版本号追加（两版共用 chromium，
-    且避免 /usr/local/bin/playwright bin 冲突），详见模板内注释。
+    全局 CLI + 预构建 /opt/<lang>-template（含 node_modules）；prod 镜像保持
+    只含后端依赖。@playwright/test 由 Dockerfile.fe.tmpl 检测 pip 版本后追加，
+    以共用 chromium 并避免 /usr/local/bin/playwright bin 冲突。
     """
-    if not p.vue_enabled:
+    if not p.fe_enabled:
         return ""
-    return _sub(_load("Dockerfile.vue.tmpl"), {
+    packages = (VUE_GLOBAL_CLI_PACKAGES if p.vue_enabled
+                else REACT_GLOBAL_CLI_PACKAGES)
+    return _sub(_load("Dockerfile.fe.tmpl"), {
         "NPM_REGISTRY_URL": p.npm_registry_url,
-        "VUE_GLOBAL_PACKAGES": " ".join(VUE_GLOBAL_CLI_PACKAGES),
-        "VUE_TEMPLATE_DIR": VUE_TEMPLATE_DIR,
-        "VUE_PLAYWRIGHT_DIR": VUE_PLAYWRIGHT_DIR,
+        "FE_LANG": p.fe_lang,
+        "FE_TITLE": "Vue" if p.vue_enabled else "React",
+        "FE_GLOBAL_PACKAGES": " ".join(packages),
+        "FE_TEMPLATE_DIR": p.fe_template_dir,
+        "FE_PLAYWRIGHT_DIR": VUE_PLAYWRIGHT_DIR,
     })
+
+
+def _vue_block(p):
+    """兼容旧调用：仅 Vue 模式返回 Dockerfile 块。"""
+    return _fe_block(p) if p.vue_enabled else ""
 
 
 def _install_block(p, local_wheels, req_path="requirements.txt"):
@@ -833,10 +872,10 @@ def render_dockerfile(p, local_wheels=True):
         "ORACLE_BLOCK": _oracle_block(p),
         # prod 镜像：仅 target_codec 显式含 node24 时安装 Node（保持既有行为）
         "NODE_BLOCK": _node_block(p) if p.node_in_prod else "",
-        # dev 镜像：Vue 预设自动带出的 Node 只装在 dev 阶段
+        # dev 镜像：前端预设自动带出的 Node 只装在 dev 阶段
         "DEV_NODE_BLOCK": _node_block(p) if p.node_dev_only else "",
-        # Vue 技术栈只插入 dev 阶段（prod 只保留后端依赖）
-        "VUE_BLOCK": _vue_block(p),
+        # 前端技术栈只插入 dev 阶段（prod 只保留后端依赖）
+        "VUE_BLOCK": _fe_block(p),
         "PLAYWRIGHT_BLOCK": _playwright_block(p),
     }
     if p.dev_image_only:
@@ -1064,11 +1103,8 @@ def render_makefile(p):
     if p.dev_tools_enabled and p.python_enabled:
         phony_dev += _PY_PHONY
     npm_phony = _NPM_PHONY if (p.enable_node and p.dev_tools_enabled) else ""
-    vue_targets = ""
-    vue_phony = ""
-    if p.vue_enabled:
-        vue_targets = _sub(_VUE_MAKE_TARGETS, _base_mapping(p))
-        vue_phony = _VUE_PHONY
+    fe_targets = _fe_make_targets(p)
+    fe_phony = _fe_phony(p)
     sync_targets = ""
     sync_phony = ""
     if p.enable_sync_tool:
@@ -1082,8 +1118,8 @@ def render_makefile(p):
             "PHONY_DEV": phony_dev,
             "NPM_TARGETS": _npm_make_targets(p),
             "PHONY_NPM": npm_phony,
-            "VUE_TARGETS": vue_targets,
-            "PHONY_VUE": vue_phony,
+            "VUE_TARGETS": fe_targets,
+            "PHONY_VUE": fe_phony,
             "SYNC_TARGETS": sync_targets,
             "PHONY_SYNC": sync_phony,
         },
@@ -1107,13 +1143,15 @@ def render_gitignore(p):
     return _sub(_load("gitignore.tmpl"), _base_mapping(p))
 
 
-def _vue_gitignore_block(p):
-    """根 .gitignore 的 Vue 段（enable_fe_framework=vue）：只按前端目录生效。"""
-    if not p.vue_enabled:
+def _fe_gitignore_block(p, lang=None):
+    """根 .gitignore 的前端预设段：只按 web/ 与所选模板骨架生效。"""
+    lang = lang or p.fe_lang
+    if not lang or p.fe_framework != lang:
         return ""
-    d = p.vue_dir
+    title = "Vue" if lang == "vue" else "React"
+    d = p.fe_dir
     return (
-        "\n# ---- Vue 前端（enable_fe_framework=vue）----\n"
+        f"\n# ---- {title} 前端（enable_fe_framework={lang}）----\n"
         "# 依赖、构建产物、测试报告与本地环境变量不提交\n"
         f"{d}/node_modules/\n"
         f"{d}/.pnpm-store/\n"
@@ -1130,13 +1168,15 @@ def _vue_gitignore_block(p):
     )
 
 
-def _vue_dockerignore_block(p):
-    """根 .dockerignore 的 Vue 段：仅保留源码，依赖/产物不进构建上下文。"""
-    if not p.vue_enabled:
+def _fe_dockerignore_block(p, lang=None):
+    """根 .dockerignore 的前端预设段：仅保留源码，依赖/产物不进构建上下文。"""
+    lang = lang or p.fe_lang
+    if not lang or p.fe_framework != lang:
         return ""
-    d = p.vue_dir
+    title = "Vue" if lang == "vue" else "React"
+    d = p.fe_dir
     return (
-        "\n# ---- Vue 前端（enable_fe_framework=vue）----\n"
+        f"\n# ---- {title} 前端（enable_fe_framework={lang}）----\n"
         "# 仅保留源码：依赖/构建产物/测试报告不进构建上下文\n"
         f"{d}/node_modules/\n"
         f"{d}/.pnpm-store/\n"
@@ -1150,8 +1190,8 @@ def _vue_dockerignore_block(p):
         f"{d}/*.tsbuildinfo\n"
         f"{d}/.env.local\n"
         f"{d}/.env.*.local\n"
-        "# docker/vue-template/ 的源码需保留给 COPY（联网重建镜像）；仅排除其预装依赖\n"
-        "docker/vue-template/node_modules/\n"
+        f"# docker/{lang}-template/ 的源码需保留给 COPY（联网重建镜像）；仅排除其预装依赖\n"
+        f"docker/{lang}-template/node_modules/\n"
     )
 
 
@@ -1233,19 +1273,21 @@ def render_agents_md(p):
         **_base_mapping(p),
         "SERVICES_SUMMARY": db_summary,
         "WEB_DIR_NOTE": web_note,
-        "VUE_NOTE": _vue_agents_note(p),
+        "VUE_NOTE": _fe_agents_note(p),
     })
 
 
-def _vue_agents_note(p):
-    """AGENTS.md 的 Vue 使用约定（enable_fe_framework=vue 时）。"""
-    if not p.vue_enabled:
+def _fe_agents_note(p):
+    """AGENTS.md 的当前前端预设使用约定。"""
+    if not p.fe_enabled:
         return ""
+    title = "Vue" if p.vue_enabled else "React"
+    lang = p.fe_lang
     return (
-        f"- **Vue 前端技术栈**（`enable_fe_framework=vue`，仅 dev 镜像）：首次执行 "
-        f"`make vue-init` 初始化模板到 `{p.vue_dir}/`（含 node_modules）；"
-        f"`make vue-dev` 启动开发服务器，`make vue-check` / `make vue-build` 做检查与"
-        f"生产构建（产物 `{p.vue_dir}/dist` 由 nginx 托管）。\n"
+        f"- **{title} 前端技术栈**（`enable_fe_framework={lang}`，仅 dev 镜像）：首次执行 "
+        f"`make {lang}-init` 初始化模板到 `{p.fe_dir}/`（含 node_modules）；"
+        f"`make {lang}-dev` 启动开发服务器，`make {lang}-check` / `make {lang}-build` 做检查与"
+        f"生产构建（产物 `{p.fe_dir}/dist` 由 nginx 托管）。\n"
     )
 
 
@@ -1458,108 +1500,143 @@ note "升级版本：重新构建即可拉取最新版（tailwindcss 与 @tailwi
 '''
 
 
-def _vue_notice_block(p):
-    """install.sh 中的 Vue 前端技术栈提示（enable_fe_framework=vue）。"""
-    if not p.vue_enabled:
+def _fe_notice_block(p):
+    """install.sh 中的当前前端技术栈提示。"""
+    if not p.fe_enabled:
         return ""
+    lang = p.fe_lang
     return f'''
 echo ""
-printf '%s\\n' "${{C_BOLD}}{VUE_STACK_NAME}（本包已启用，仅 dev 镜像）${{C_RESET}}"
-note "前端依赖已预装在 dev 镜像的 {VUE_TEMPLATE_DIR}（含 node_modules）；prod 镜像只保留后端依赖"
-note "1. 初始化前端工程: make vue-init   # 复制模板到 {p.vue_dir}/（已存在 package.json 时跳过）"
-note "2. 开发调试: make vue-dev        # vp dev --host 0.0.0.0，宿主机 5173"
-note "3. 检查/构建: make vue-check / make vue-build（产物 {p.vue_dir}/dist，nginx 托管）"
-note "4. 测试: make vue-test / make vue-e2e（Vitest / Playwright）"
+printf '%s\\n' "${{C_BOLD}}{p.fe_stack_name}（本包已启用，仅 dev 镜像）${{C_RESET}}"
+note "前端依赖已预装在 dev 镜像的 {p.fe_template_dir}（含 node_modules）；prod 镜像只保留后端依赖"
+note "1. 初始化前端工程: make {lang}-init   # 复制模板到 {p.fe_dir}/（已存在 package.json 时跳过）"
+note "2. 开发调试: make {lang}-dev        # vp dev --host 0.0.0.0，宿主机 5173"
+note "3. 检查/构建: make {lang}-check / make {lang}-build（产物 {p.fe_dir}/dist，nginx 托管）"
+note "4. 测试: make {lang}-test / make {lang}-e2e（Vitest / Playwright）"
 note "5. Vite+ 统一提供 dev/build/lint/fmt/test/check/run（vp），无需 ESLint/Prettier"
 '''
 
 
-def _vue_readme_section(p):
-    """src README 的 Vue 前端技术栈章节。"""
-    if not p.vue_enabled:
+def _fe_readme_section(p):
+    """src README 的当前前端技术栈章节。"""
+    if not p.fe_enabled:
         return ""
+    lang = p.fe_lang
+    if p.react_enabled:
+        stack = (
+            "React 19 + TypeScript、React Router v7（数据路由）、Zustand + persist/immer/devtools、"
+            "Axios、TanStack Query、React Use、Tailwind CSS v4、shadcn/ui Nova（style=base-nova）"
+            "+ Base UI + CVA + clsx + tailwind-merge、Lucide、Motion、react-resizable-panels、"
+            "dnd-kit 新一代 @dnd-kit/react + @dnd-kit/helpers、react-hook-form + zod + "
+            "@hookform/resolvers + Nova Field、TipTap、TanStack Table / react-virtual；测试与工程化为 "
+            "@testing-library/react + jest-dom + jsdom、Stylelint、Commitlint、Playwright、"
+            "rollup-plugin-visualizer。Vite Plus 内置 Rolldown / Oxlint / Oxfmt / Vitest / "
+            "tsgolint / Vite Task，统一使用 vp dev/build/check/test/run，无需 ESLint/Prettier。"
+        )
+        conventions = (
+            "状态分层：Zustand 管客户端状态、用户偏好和面板布局持久化；服务端数据由 "
+            "TanStack Query 缓存与失效。Base UI 是唯一组件底座，不与 Radix 混用；"
+            "Nova 是 shadcn/ui 风格预设而非独立组件库。拖拽只使用新一代 "
+            "@dnd-kit/react + @dnd-kit/helpers，不与旧版 @dnd-kit/core/sortable 混用。"
+        )
+    else:
+        stack = (
+            "Vue 3 + TypeScript、Vue Router 4、Pinia + persistedstate、Axios、VueUse、"
+            "Element Plus、Lucide、motion-v、Tailwind CSS v4、Reka UI + shadcn-vue、"
+            "vue-draggable-plus、TipTap；工具链 Vite Plus（Rolldown/Oxlint/Oxfmt/Vitest/Vite Task）、"
+            "vue-tsc、@vue/test-utils、Stylelint、Commitlint、Playwright、"
+            "rollup-plugin-visualizer。"
+        )
+        conventions = ""
     return f"""
-## Vue 前端技术栈（enable_fe_framework=vue）
+## {p.fe_framework.title()} 前端技术栈（enable_fe_framework={lang}）
 
-本次构建只在 **dev 镜像**中预装 {VUE_STACK_NAME}（含 node_modules）；prod 镜像
+本次构建只在 **dev 镜像**中预装 {p.fe_stack_name}（含 node_modules）；prod 镜像
 只保留后端依赖，前端 `dist/` 由 nginx 托管。项目模板固定在镜像内
-`{VUE_TEMPLATE_DIR}`，首次使用时初始化到 `{p.vue_dir}/`：
+`{p.fe_template_dir}`，首次使用时初始化到 `{p.fe_dir}/`：
 
 ```bash
-make vue-init     # 复制模板（含 node_modules）到 {p.vue_dir}/，已存在 package.json 时跳过
-make vue-dev      # vp dev --host 0.0.0.0（宿主机 5173）
-make vue-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1 自动修复）
-make vue-build    # vp build，静态产物输出到 {p.vue_dir}/dist
-make vue-test     # vp test（Vitest）
-make vue-e2e      # Playwright E2E（chromium 已内置）
+make {lang}-init     # 复制模板（含 node_modules）到 {p.fe_dir}/，已存在 package.json 时跳过
+make {lang}-dev      # vp dev --host 0.0.0.0（宿主机 5173）
+make {lang}-check    # vp check（格式化 + lint + 类型检查；首次报格式问题时用 make {lang}-check FIX=1 自动修复）
+make {lang}-build    # vp build，静态产物输出到 {p.fe_dir}/dist
+make {lang}-test     # vp test（Vitest）
+make {lang}-e2e      # Playwright E2E（chromium 已内置）
 ```
 
-技术栈：Vue 3 + TypeScript、Vue Router 4、Pinia + persistedstate、Axios、VueUse、
-Element Plus、Lucide、motion-v、Tailwind CSS v4、Reka UI + shadcn-vue、
-vue-draggable-plus、TipTap；工具链 Vite Plus（Rolldown/Oxlint/Oxfmt/Vitest/Vite Task）、
-vue-tsc、@vue/test-utils、Stylelint、Commitlint、Playwright（chromium 已下载到
-`{VUE_PLAYWRIGHT_DIR}`）、rollup-plugin-visualizer。VS Code 默认 formatter 为 Oxc
-（`.vscode/settings.json`），推荐安装 `oxc.oxc-vscode`。
-
-静态托管：`febe_separation` 布局产物在 `web/dist`，启用 nginx 时由 nginx 托管；
-`single_app` 布局产物在 `app/dist`，请由后端或自定义 nginx 规则托管。
+技术栈：{stack}Playwright chromium 已下载到 `{VUE_PLAYWRIGHT_DIR}`。VS Code 默认
+formatter 为 Oxc（`.vscode/settings.json`），推荐安装 `oxc.oxc-vscode`。
+{conventions}
+静态托管：`febe_separation` 布局产物在 `web/dist`，启用 nginx 时由 nginx 托管。
 """
 
 
-def _vue_readme_quickstart(p):
-    """src README「首次使用」代码块的 Vue 命令段（enable_fe_framework=vue）。"""
-    if not p.vue_enabled:
+def _fe_readme_quickstart(p):
+    """src README「首次使用」代码块的当前前端命令段。"""
+    if not p.fe_enabled:
         return ""
+    lang = p.fe_lang
+    title = "Vue" if p.vue_enabled else "React"
     return (
-        "# 5. Vue 前端（仅 dev 镜像；首次先初始化模板）\n"
-        "make vue-init     # 复制模板（含 node_modules）到 "
-        f"{p.vue_dir}/，已存在 package.json 时跳过\n"
-        "make vue-dev      # 启动开发服务器（宿主机 5173）\n"
-        f"make vue-build    # 生产构建，产物 {p.vue_dir}/dist（nginx 托管）\n"
-        "make vue-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make vue-check FIX=1）\n"
-        "make vue-test     # Vitest 单元测试\n"
-        "make vue-e2e      # Playwright E2E（chromium 已内置）\n"
+        f"# 5. {title} 前端（仅 dev 镜像；首次先初始化模板）\n"
+        f"make {lang}-init     # 复制模板（含 node_modules）到 "
+        f"{p.fe_dir}/，已存在 package.json 时跳过\n"
+        f"make {lang}-dev      # 启动开发服务器（宿主机 5173）\n"
+        f"make {lang}-build    # 生产构建，产物 {p.fe_dir}/dist（nginx 托管）\n"
+        f"make {lang}-check    # vp check（格式化 + lint + 类型检查；首次报格式问题时用 make {lang}-check FIX=1）\n"
+        f"make {lang}-test     # Vitest 单元测试\n"
+        f"make {lang}-e2e      # Playwright E2E（chromium 已内置）\n"
     )
 
 
-def _vue_readme_notes(p):
-    """src README「说明」列表的 Vue 命令条目（enable_fe_framework=vue）。"""
-    if not p.vue_enabled:
+def _fe_readme_notes(p):
+    """src README「说明」列表的当前前端命令条目。"""
+    if not p.fe_enabled:
         return ""
+    lang = p.fe_lang
+    title = "Vue" if p.vue_enabled else "React"
     return (
-        f"- **Vue 前端命令**（`enable_fe_framework=vue`，仅 dev 镜像）："
-        f"`make vue-init` 初始化模板到 `{p.vue_dir}/`（含 node_modules）、"
-        "`make vue-dev` 启动开发服务器（宿主机 5173）、`make vue-check` 做格式化/"
-        "lint/类型检查（vp check 含格式化门禁，新代码首次报格式问题时执行"
-        " `make vue-check FIX=1` 自动修复）、`make vue-build` 生产构建（产物 "
-        f"`{p.vue_dir}/dist`，nginx 托管）、`make vue-test` 跑 Vitest、"
-        "`make vue-e2e` 跑 Playwright E2E（chromium 已内置）。详见下文"
-        "「Vue 前端技术栈」。\n"
+        f"- **{title} 前端命令**（`enable_fe_framework={lang}`，仅 dev 镜像）："
+        f"`make {lang}-init` 初始化模板到 `{p.fe_dir}/`（含 node_modules）、"
+        f"`make {lang}-dev` 启动开发服务器（宿主机 5173）、`make {lang}-check` 做格式化/"
+        "lint/类型检查（vp check 含格式化门禁，首次报格式问题时执行"
+        f" `make {lang}-check FIX=1` 自动修复）、`make {lang}-build` 生产构建（产物 "
+        f"`{p.fe_dir}/dist`，nginx 托管）、`make {lang}-test` 跑 Vitest、"
+        f"`make {lang}-e2e` 跑 Playwright E2E（chromium 已内置）。详见下文"
+        f"「{title} 前端技术栈」。\n"
     )
 
 
-def _vue_html_section(p):
-    """readme.html 的 Vue 前端技术栈卡片。"""
-    if not p.vue_enabled:
+def _fe_html_section(p):
+    """readme.html 的当前前端技术栈卡片。"""
+    if not p.fe_enabled:
         return ""
+    lang = p.fe_lang
+    title = "Vue" if p.vue_enabled else "React"
+    extra = (
+        "React Router v7、Zustand、TanStack Query、shadcn/ui Nova + Base UI、"
+        "Tailwind v4、React Hook Form + zod、TipTap、dnd-kit 新一代包、TanStack Table/Virtual。"
+        if p.react_enabled else
+        "Vue Router、Pinia、VueUse、Element Plus、Reka UI/shadcn-vue、TipTap。"
+    )
     return f"""
     <section class="card">
-      <h2><span class="step-dot">Vue</span>Vue 前端技术栈（仅 dev 镜像）</h2>
-      <p>本次构建在 <strong>dev 镜像</strong>预装 {VUE_STACK_NAME}（含 node_modules）；
+      <h2><span class="step-dot">{title}</span>{title} 前端技术栈（仅 dev 镜像）</h2>
+      <p>本次构建在 <strong>dev 镜像</strong>预装 {p.fe_stack_name}（含 node_modules）；
       prod 镜像只保留后端依赖，前端 <code>dist/</code> 由 nginx 托管。项目模板位于镜像内
-      <code>{VUE_TEMPLATE_DIR}</code>，首次使用初始化到 <code>{p.vue_dir}/</code>。</p>
+      <code>{p.fe_template_dir}</code>，首次使用初始化到 <code>{p.fe_dir}/</code>。</p>
       <div class="codeblock">
         <div class="codebar"><span class="code-label">项目根目录</span><button class="copy-btn" type="button" aria-label="复制命令">复制</button></div>
-        <pre><code>make vue-init    # 初始化 Vue 模板（含 node_modules）
-make vue-dev     # vp dev --host 0.0.0.0（宿主机 5173）
-make vue-check   # vp check（格式化 + lint + 类型检查）
-make vue-build   # vp build（产物 {p.vue_dir}/dist，nginx 托管）
-make vue-test    # vp test（Vitest）
-make vue-e2e     # Playwright E2E（chromium 已内置）</code></pre>
+        <pre><code>make {lang}-init    # 初始化 {title} 模板（含 node_modules）
+make {lang}-dev     # vp dev --host 0.0.0.0（宿主机 5173）
+make {lang}-check   # vp check（格式化 + lint + 类型检查）
+make {lang}-build   # vp build（产物 {p.fe_dir}/dist，nginx 托管）
+make {lang}-test    # vp test（Vitest）
+make {lang}-e2e     # Playwright E2E（chromium 已内置）</code></pre>
       </div>
-      <div class="tip"><strong>Vite+：</strong>Vue 技术栈内置 Rolldown / Oxlint / Oxfmt / Vitest /
-      Vite Task，统一通过 <code>vp dev</code> / <code>vp build</code> / <code>vp check</code> /
-      <code>vp test</code> / <code>vp run</code> 使用，无需 ESLint / Prettier。</div>
+      <div class="tip"><strong>技术栈：</strong>{extra} Vite+ 内置 Rolldown / Oxlint / Oxfmt /
+      Vitest / Vite Task，统一通过 <code>vp dev</code> / <code>vp build</code> /
+      <code>vp check</code> / <code>vp test</code> / <code>vp run</code> 使用。</div>
     </section>
 """
 
@@ -1574,7 +1651,7 @@ def render_install_sh(p, out_file):
             "NPM_NOTICE_BLOCK": _npm_notice_block(p),
             "SYNC_NOTICE_BLOCK": _sync_notice_block(p),
             "FRAMEWORK_NOTICE_BLOCK": _framework_notice_block(p),
-            "VUE_NOTICE_BLOCK": _vue_notice_block(p),
+            "VUE_NOTICE_BLOCK": _fe_notice_block(p),
         },
     )
     path = Path(out_file)
@@ -1865,7 +1942,7 @@ def render_readme_html(p, out_file):
             "ORACLE_SECTION": _oracle_html_section(p),
             "NPM_SECTION": _npm_html_section(p),
             "FRAMEWORK_SECTION": _framework_html_section(p),
-            "VUE_SECTION": _vue_html_section(p),
+            "VUE_SECTION": _fe_html_section(p),
             "AGENT_HTML_SECTION": _agent_html_section(p),
         },
     )
@@ -2154,11 +2231,11 @@ def render_src_readme(p):
         )
     else:
         framework_summary = "未启用"
-    if p.vue_enabled:
+    if p.fe_enabled:
         vue_summary = (
-            f"{VUE_STACK_NAME}（仅 dev 镜像，含 node_modules；"
-            f"`make vue-init` 初始化到 `{p.vue_dir}/`，`make vue-build` 产物 `{p.vue_dir}/dist` "
-            f"由 nginx 托管）"
+            f"{p.fe_stack_name}（仅 dev 镜像，含 node_modules；"
+            f"`make {p.fe_lang}-init` 初始化到 `{p.fe_dir}/`，"
+            f"`make {p.fe_lang}-build` 产物 `{p.fe_dir}/dist` 由 nginx 托管）"
         )
     else:
         vue_summary = "未启用"
@@ -2177,9 +2254,9 @@ def render_src_readme(p):
             "ORACLE_SECTION": _oracle_readme_section(p),
             "FRAMEWORK_SECTION": _framework_readme_section(p),
             "NPM_SECTION": _npm_readme_section(p),
-            "VUE_SECTION": _vue_readme_section(p),
-            "VUE_QUICKSTART": _vue_readme_quickstart(p),
-            "VUE_NOTES": _vue_readme_notes(p),
+            "VUE_SECTION": _fe_readme_section(p),
+            "VUE_QUICKSTART": _fe_readme_quickstart(p),
+            "VUE_NOTES": _fe_readme_notes(p),
             "AGENT_SECTION": _agent_readme_section(p),
         },
     )
@@ -2235,7 +2312,7 @@ def render_all(p, staging):
     # package.json 由 install.sh 放入 app/
     if p.is_febe_separation:
         files["index.html"] = render_web_index_html(p)
-    if p.enable_node and not p.vue_enabled:
+    if p.enable_node and not p.fe_enabled:
         files["package.json"] = render_web_package_json(p)
     for name, content in files.items():
         (staging / name).write_text(content, encoding="utf-8")
@@ -2268,12 +2345,12 @@ def render_all(p, staging):
         (nginx_dir / "default.conf").write_text(
             render_nginx_conf(p), encoding="utf-8"
         )
-    # Vue 项目模板（enable_fe_framework=vue）：作为 dev 镜像构建上下文的
-    # docker/vue-template/（不落在源码根目录，避免前端目录散落在项目根），
-    # Dockerfile COPY 到 /opt/vue-template 并在构建期 pnpm install（含
-    # node_modules）；make vue-init 在运行期离线复制到 web/。
-    if p.vue_enabled:
-        vue_ctx = staging / "docker" / "vue-template"
-        vue_ctx.parent.mkdir(exist_ok=True)
-        shutil.copytree(TEMPLATES_DIR / "vue", vue_ctx, dirs_exist_ok=True)
+    # 前端项目模板（vue/react）：作为 dev 镜像构建上下文的
+    # docker/<lang>-template/（不落在源码根目录），Dockerfile COPY 到
+    # /opt/<lang>-template 并在构建期 pnpm install（含 node_modules）；
+    # make <lang>-init 在运行期离线复制到 web/。
+    if p.fe_enabled:
+        fe_ctx = staging / "docker" / f"{p.fe_lang}-template"
+        fe_ctx.parent.mkdir(exist_ok=True)
+        shutil.copytree(TEMPLATES_DIR / p.fe_lang, fe_ctx, dirs_exist_ok=True)
     return files
