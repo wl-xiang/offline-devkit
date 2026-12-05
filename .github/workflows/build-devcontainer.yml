@@ -87,13 +87,14 @@ on:
           - 'tailwind_pack_in_artifact'
           - 'tailwind_install_via_npm'
       enable_fe_framework:
-        description: 'Frontend preset: none = install nothing; vue = auto-enable Node.js 24 (npm+pnpm+npx) and preinstall the full Vue 3 + TypeScript + Vite Plus stack (Element Plus, Pinia, Router, VueUse, Tailwind v4, Reka UI/shadcn-vue, TipTap, Playwright, etc.) in the DEV image only. Prod image stays backend-only; static dist is served by nginx. Selecting vue auto-builds the dev image when image_mode=prod-only.'
+        description: 'Frontend preset: none = install nothing; vue = auto-enable Node.js 24 (npm+pnpm+npx) and preinstall the full Vue 3 + TypeScript + Vite Plus stack (Element Plus, Pinia, Router, VueUse, Tailwind v4, Reka UI/shadcn-vue, TipTap, Playwright, etc.); react = same but preinstall the full React 19 + TypeScript + Vite Plus stack (shadcn/ui nova + Base UI, React Router 7, Zustand, TanStack Query, Tailwind v4, dnd-kit, TipTap, Playwright, etc.). Both are installed in the DEV image only; the prod image stays backend-only and the static dist is served by nginx. Selecting vue/react auto-builds the dev image when image_mode=prod-only.'
         type: choice
         required: true
         default: 'none'
         options:
           - 'none'
           - 'vue'
+          - 'react'
       nginx_mode:
         description: 'Nginx hosting: none = no nginx; nginx_binary = installed into the image via APT (started by docker-run.sh, external port reuses app_port); nginx_service = standalone nginx compose service (host 8080 -> container 80). Web static build (web/dist) is hosted by nginx when enabled'
         type: choice
@@ -241,10 +242,10 @@ jobs:
           ENABLE_SYNC_TOOL: ${{ inputs.enable_sync_tool }}
         run: |
           set -euo pipefail
-          # 有效源码布局：enable_fe_framework=vue 时联动 febe_separation（前端
+          # 有效源码布局：enable_fe_framework=vue/react 时联动 febe_separation（前端
           # 固定 web/），与 lib/params.py validate() 的联动逻辑保持一致
           LAYOUT="$SOURCE_LAYOUT"
-          if [ "$FE_FRAMEWORK" = "vue" ]; then LAYOUT="febe_separation"; fi
+          if [ "$FE_FRAMEWORK" != "none" ]; then LAYOUT="febe_separation"; fi
           echo "--- ${{ steps.build.outputs.src_name }} (top entries) ---"
           # List to a file first: piping tar into head triggers SIGPIPE (exit 2) under pipefail
           tar tzf "${{ steps.build.outputs.src_tgz }}" > /tmp/src_tgz.list
@@ -500,10 +501,10 @@ jobs:
           NGINX_MODE: ${{ inputs.nginx_mode }}
         run: |
           set -euo pipefail
-          # 有效源码布局：enable_fe_framework=vue 时联动 febe_separation（与
+          # 有效源码布局：enable_fe_framework=vue/react 时联动 febe_separation（与
           # lib/params.py validate() 一致）
           LAYOUT="$SOURCE_LAYOUT"
-          if [ "$FE_FRAMEWORK" = "vue" ]; then LAYOUT="febe_separation"; fi
+          if [ "$FE_FRAMEWORK" != "none" ]; then LAYOUT="febe_separation"; fi
           if [ -n "${{ steps.build.outputs.install_sh }}" ]; then
             echo "--- install.sh ---"
             test -x "${{ steps.build.outputs.install_sh }}" \
@@ -792,13 +793,13 @@ jobs:
       - name: Verify oracle / npm / frontend framework wiring
         env:
           ORACLE_MODE: ${{ inputs.enable_oracle_instantclient }}
-          NODE_ENABLED: ${{ contains(inputs.target_codec, 'node24') || inputs.enable_fe_framework == 'vue' }}
+          NODE_ENABLED: ${{ contains(inputs.target_codec, 'node24') || inputs.enable_fe_framework != 'none' }}
           TARGET_CODEC: ${{ inputs.target_codec }}
           SOURCE_LAYOUT: ${{ inputs.source_layout }}
           CSS_FRAMEWORK_INSTALL: ${{ inputs.css_framework_install }}
           FE_FRAMEWORK: ${{ inputs.enable_fe_framework }}
           FRAMEWORK_TGZ: ${{ steps.build.outputs.framework_tgz }}
-          DEV_ENABLED: ${{ inputs.image_mode == 'prod+dev' || inputs.image_mode == 'dev-only' || inputs.enable_fe_framework == 'vue' }}
+          DEV_ENABLED: ${{ inputs.image_mode == 'prod+dev' || inputs.image_mode == 'dev-only' || inputs.enable_fe_framework != 'none' }}
           DEV_IMAGE_ONLY: ${{ inputs.image_mode == 'dev-only' }}
           SRC_TGZ: ${{ steps.build.outputs.src_tgz }}
           INSTALL_SH: ${{ steps.build.outputs.install_sh }}
@@ -943,52 +944,88 @@ jobs:
             echo "frontend framework wiring OK (none)"
           fi
 
-          # 前端技术栈（enable_fe_framework）：Vue 只进 dev 镜像，prod 保持后端依赖
-          if [ "$FE_FRAMEWORK" = "vue" ]; then
+          # 前端技术栈（enable_fe_framework）：Vue / React 只进 dev 镜像，prod 保持后端依赖
+          if [ "$FE_FRAMEWORK" = "vue" ] || [ "$FE_FRAMEWORK" = "react" ]; then
+            if [ "$FE_FRAMEWORK" = "vue" ]; then
+              FE_NAME=Vue
+              FE_TEMPLATE=vue-template
+              FE_TEMPLATE_DIR=/opt/vue-template
+              FE_PREFIX=vue
+            else
+              FE_NAME=React
+              FE_TEMPLATE=react-template
+              FE_TEMPLATE_DIR=/opt/react-template
+              FE_PREFIX=react
+            fi
             grep -q 'vite-plus' /tmp/Dockerfile \
-              || { echo "::error::vue 模式 Dockerfile 缺少 Vite+（vite-plus）"; exit 1; }
-            grep -q 'COPY docker/vue-template/ /opt/vue-template/' /tmp/Dockerfile \
-              || { echo "::error::vue 模式 Dockerfile 缺少 docker/vue-template 复制层"; exit 1; }
+              || { echo "::error::$FE_NAME 模式 Dockerfile 缺少 Vite+（vite-plus）"; exit 1; }
+            grep -q "COPY docker/$FE_TEMPLATE/ $FE_TEMPLATE_DIR/" /tmp/Dockerfile \
+              || { echo "::error::$FE_NAME 模式 Dockerfile 缺少 docker/$FE_TEMPLATE 复制层"; exit 1; }
             grep -q 'playwright install --with-deps chromium' /tmp/Dockerfile \
-              || { echo "::error::vue 模式 Dockerfile 缺少 Playwright chromium"; exit 1; }
-            tar tzf "$SRC_TGZ" > /tmp/src_vue.list
-            for f in docker/vue-template/package.json docker/vue-template/vite.config.ts \
-                     docker/vue-template/pnpm-workspace.yaml \
-                     docker/vue-template/.vscode/extensions.json \
-                     docker/vue-template/.vscode/settings.json; do
-              grep -q "^devcontainer-src/$f$" /tmp/src_vue.list \
+              || { echo "::error::$FE_NAME 模式 Dockerfile 缺少 Playwright chromium"; exit 1; }
+            if [ "$FE_FRAMEWORK" = "react" ]; then
+              grep -qE '(^| )shadcn( |$)' /tmp/Dockerfile \
+                || { echo "::error::React 模式 Dockerfile 缺少全局 shadcn CLI"; exit 1; }
+            else
+              grep -q 'vue-tsc' /tmp/Dockerfile \
+                || { echo "::error::Vue 模式 Dockerfile 缺少全局 vue-tsc"; exit 1; }
+            fi
+            tar tzf "$SRC_TGZ" > /tmp/src_fe.list
+            for f in docker/$FE_TEMPLATE/package.json docker/$FE_TEMPLATE/vite.config.ts \
+                     docker/$FE_TEMPLATE/pnpm-workspace.yaml \
+                     docker/$FE_TEMPLATE/.vscode/extensions.json \
+                     docker/$FE_TEMPLATE/.vscode/settings.json; do
+              grep -q "^devcontainer-src/$f$" /tmp/src_fe.list \
                 || { echo "::error::src 包缺少 $f"; exit 1; }
             done
-            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/vue-template/.vscode/extensions.json > /tmp/vscode_ext.json
+            # React 额外校验 TS / shadcn(nova) / 入口文件
+            if [ "$FE_FRAMEWORK" = "react" ]; then
+              for f in docker/react-template/tsconfig.json docker/react-template/components.json \
+                       docker/react-template/index.html docker/react-template/src/main.tsx; do
+                grep -q "^devcontainer-src/$f$" /tmp/src_fe.list \
+                  || { echo "::error::src 包缺少 $f"; exit 1; }
+              done
+              tar xzf "$SRC_TGZ" -O devcontainer-src/docker/react-template/components.json > /tmp/components.json
+              grep -q 'base-nova' /tmp/components.json \
+                || { echo "::error::components.json 未使用 shadcn nova 风格（base-nova）"; exit 1; }
+              tar xzf "$SRC_TGZ" -O devcontainer-src/docker/react-template/package.json > /tmp/react_pkg.json
+              grep -q '"@types/react"' /tmp/react_pkg.json \
+                || { echo "::error::React 模板缺少 @types/react"; exit 1; }
+              grep -q '"@testing-library/react"' /tmp/react_pkg.json \
+                || { echo "::error::React 模板缺少 @testing-library/react"; exit 1; }
+            fi
+            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/$FE_TEMPLATE/.vscode/extensions.json > /tmp/vscode_ext.json
             grep -q 'oxc.oxc-vscode' /tmp/vscode_ext.json \
               || { echo "::error::.vscode/extensions.json 未推荐 oxc.oxc-vscode"; exit 1; }
-            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/vue-template/.vscode/settings.json > /tmp/vscode_settings.json
+            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/$FE_TEMPLATE/.vscode/settings.json > /tmp/vscode_settings.json
             grep -q 'oxc.oxc-vscode' /tmp/vscode_settings.json \
               || { echo "::error::.vscode/settings.json 未把默认 formatter 设为 Oxc"; exit 1; }
             # pnpm 11+ 默认拒绝未放行的依赖构建脚本（ERR_PNPM_IGNORED_BUILDS）
-            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/vue-template/pnpm-workspace.yaml > /tmp/pnpm_ws.yaml
+            tar xzf "$SRC_TGZ" -O devcontainer-src/docker/$FE_TEMPLATE/pnpm-workspace.yaml > /tmp/pnpm_ws.yaml
             grep -q 'allowBuilds' /tmp/pnpm_ws.yaml \
               || { echo "::error::pnpm-workspace.yaml 缺少 allowBuilds"; exit 1; }
             grep -q '@parcel/watcher' /tmp/pnpm_ws.yaml \
               || { echo "::error::pnpm allowBuilds 未放行 @parcel/watcher"; exit 1; }
             # Vite+ 环境托管关闭（运行期不联网下载 Node）
             grep -q 'VP_NODE_MANAGER=no' /tmp/Dockerfile \
-              || { echo "::error::vue 模式 Dockerfile 应设置 VP_NODE_MANAGER=no"; exit 1; }
-            for tgt in vue-init vue-dev vue-check vue-build vue-test vue-e2e; do
+              || { echo "::error::$FE_NAME 模式 Dockerfile 应设置 VP_NODE_MANAGER=no"; exit 1; }
+            for tgt in "$FE_PREFIX-init" "$FE_PREFIX-dev" "$FE_PREFIX-check" \
+                       "$FE_PREFIX-build" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
               grep -qE "^$tgt:" /tmp/Makefile \
                 || { echo "::error::Makefile 缺少 $tgt 目标"; exit 1; }
             done
             # 安装后的 docs/DEVCONTAINER.md（包内 README.md）需列出新增 make 命令
             tar xzf "$SRC_TGZ" -O devcontainer-src/README.md > /tmp/README.src.md
-            for tgt in vue-init vue-dev vue-check vue-build vue-test vue-e2e; do
+            for tgt in "$FE_PREFIX-init" "$FE_PREFIX-dev" "$FE_PREFIX-check" \
+                       "$FE_PREFIX-build" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
               grep -q "make $tgt" /tmp/README.src.md \
                 || { echo "::error::docs/DEVCONTAINER.md 缺少 make $tgt 说明"; exit 1; }
             done
-            grep -q 'make vue-init' "$INSTALL_SH" \
-              || { echo "::error::install.sh 缺少 Vue 初始化提示"; exit 1; }
+            grep -q "make $FE_PREFIX-init" "$INSTALL_SH" \
+              || { echo "::error::install.sh 缺少 $FE_NAME 初始化提示"; exit 1; }
             # 根 .gitignore / .dockerignore 需按布局目录忽略前端依赖与构建产物
-            # （有效布局：vue 联动 febe_separation，与 params.py validate() 一致）
-            if [ "$FE_FRAMEWORK" = "vue" ] || [ "$SOURCE_LAYOUT" = "febe_separation" ]; then
+            # （有效布局：vue/react 联动 febe_separation，与 params.py validate() 一致）
+            if [ "$FE_FRAMEWORK" != "none" ] || [ "$SOURCE_LAYOUT" = "febe_separation" ]; then
               VDIR=web
             else
               VDIR=app
@@ -1001,51 +1038,51 @@ jobs:
               grep -qxF "$VDIR/$entry" /tmp/dockerignore \
                 || { echo "::error::.dockerignore 缺少 $VDIR/$entry"; exit 1; }
             done
-            # docker/vue-template/ 是远程重建镜像的 COPY 源，不能整体忽略；
+            # docker/<template>/ 是远程重建镜像的 COPY 源，不能整体忽略；
             # 其 node_modules/ 已由通用规则排除
-            if grep -qE '^/?docker/vue-template/$' /tmp/gitignore; then
-              echo "::error::.gitignore 不能整体忽略 docker/vue-template（随清单同步）"
+            if grep -qE "^/?docker/$FE_TEMPLATE/$" /tmp/gitignore; then
+              echo "::error::.gitignore 不能整体忽略 docker/$FE_TEMPLATE（随清单同步）"
               exit 1
             fi
-            if grep -qE '^/?docker/vue-template/$' /tmp/dockerignore; then
-              echo "::error::.dockerignore 不能整体忽略 docker/vue-template（联网重建镜像需 COPY）"
+            if grep -qE "^/?docker/$FE_TEMPLATE/$" /tmp/dockerignore; then
+              echo "::error::.dockerignore 不能整体忽略 docker/$FE_TEMPLATE（联网重建镜像需 COPY）"
               exit 1
             fi
             # prod 阶段不得包含任何前端依赖（dev-only 镜像没有 prod 阶段）
             if [ "$DEV_IMAGE_ONLY" != "true" ]; then
               awk '/^FROM prod AS dev$/{exit} {print}' /tmp/Dockerfile > /tmp/Dockerfile.prodstage
-              if grep -q 'vue-template' /tmp/Dockerfile.prodstage; then
-                echo "::error::prod 镜像阶段不应包含 Vue 前端依赖"
+              if grep -q "$FE_TEMPLATE" /tmp/Dockerfile.prodstage; then
+                echo "::error::prod 镜像阶段不应包含 $FE_NAME 前端依赖"
                 exit 1
               fi
             fi
-            echo "vue frontend wiring OK"
+            echo "$FE_PREFIX frontend wiring OK"
           else
-            if grep -q 'vue-template' /tmp/Dockerfile; then
-              echo "::error::enable_fe_framework=none 时 Dockerfile 不应包含 Vue 技术栈"
+            if grep -qE 'vue-template|react-template' /tmp/Dockerfile; then
+              echo "::error::enable_fe_framework=none 时 Dockerfile 不应包含前端技术栈"
               exit 1
             fi
-            if grep -q '^vue-init:' /tmp/Makefile; then
-              echo "::error::enable_fe_framework=none 时 Makefile 不应包含 vue 目标"
+            if grep -qE '^(vue|react)-init:' /tmp/Makefile; then
+              echo "::error::enable_fe_framework=none 时 Makefile 不应包含前端目标"
               exit 1
             fi
-            tar tzf "$SRC_TGZ" > /tmp/src_vue.list
-            if grep -q 'devcontainer-src/docker/vue-template/' /tmp/src_vue.list; then
-              echo "::error::enable_fe_framework=none 时 src 包不应包含 vue-template"
+            tar tzf "$SRC_TGZ" > /tmp/src_fe.list
+            if grep -qE 'devcontainer-src/docker/(vue|react)-template/' /tmp/src_fe.list; then
+              echo "::error::enable_fe_framework=none 时 src 包不应包含前端模板"
               exit 1
             fi
             tar xzf "$SRC_TGZ" -O devcontainer-src/.gitignore > /tmp/gitignore
             tar xzf "$SRC_TGZ" -O devcontainer-src/.dockerignore > /tmp/dockerignore
-            if grep -q 'enable_fe_framework=vue' /tmp/gitignore /tmp/dockerignore; then
-              echo "::error::enable_fe_framework=none 时 .gitignore/.dockerignore 不应含 Vue 段"
+            if grep -qE 'enable_fe_framework=(vue|react)' /tmp/gitignore /tmp/dockerignore; then
+              echo "::error::enable_fe_framework=none 时 .gitignore/.dockerignore 不应含前端段"
               exit 1
             fi
             tar xzf "$SRC_TGZ" -O devcontainer-src/README.md > /tmp/README.src.md
-            if grep -q 'make vue-' /tmp/README.src.md; then
-              echo "::error::enable_fe_framework=none 时 docs/DEVCONTAINER.md 不应含 Vue 命令"
+            if grep -qE 'make (vue|react)-' /tmp/README.src.md; then
+              echo "::error::enable_fe_framework=none 时 docs/DEVCONTAINER.md 不应含前端命令"
               exit 1
             fi
-            echo "vue frontend wiring OK (none)"
+            echo "frontend wiring OK (none)"
           fi
 
           # install.sh / readme.html 的 --load-target 文档

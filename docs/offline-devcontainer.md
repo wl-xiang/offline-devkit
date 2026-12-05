@@ -76,17 +76,17 @@ make up (docker-run.sh 预置入口)
 |------|------|------------|--------|------|
 | `platform` | choice | `linux-amd64` / `linux-arm64` | `linux-amd64` | 目标平台（需与内网机器 CPU 架构一致） |
 | `target_codec` | choice | `python3.13` / `python3.13 + node24(npm+pnpm+npx)` / `golang1.26` / `golang1.26 + node24(npm+pnpm+npx)` / `python3.13 + golang1.26` / `python3.13 + golang1.26 + node24(npm+pnpm+npx)` | `python3.13` | 预装语言环境：Python 固定 3.13、Go 固定 1.26、Node 固定 24，`node24` = npm + 全局 pnpm + npx；纯 golang 变体无 Python/pip（基础镜像 `golang:1.26-slim-bookworm`），python+go 组合在 `python:3.13-slim-bookworm` 基础上复制 Go 工具链 |
-| `source_layout` | choice | `single` / `api_web` | `single` | 源码布局：`single` = 单体服务，应用源码只在 `app/`（compose 默认挂载 `./app/` → `/app`）；`api_web` = 前后端分离，后端在 `api/`（挂载 `/app`），前端在 `web/`（构建产物输出到 `web/dist/`，nginx_mode 启用时由 nginx 托管）。`api_web` 时 install.sh 额外创建 `web/` 并放置占位 `index.html`（预装 Node 时含 `package.json`）。`enable_fe_framework=vue` 时本参数联动为前后端分离（前端代码固定放 `web/`） |
+| `source_layout` | choice | `single` / `api_web` | `single` | 源码布局：`single` = 单体服务，应用源码只在 `app/`（compose 默认挂载 `./app/` → `/app`）；`api_web` = 前后端分离，后端在 `api/`（挂载 `/app`），前端在 `web/`（构建产物输出到 `web/dist/`，nginx_mode 启用时由 nginx 托管）。`api_web` 时 install.sh 额外创建 `web/` 并放置占位 `index.html`（预装 Node 时含 `package.json`）。`enable_fe_framework=vue/react` 时本参数联动为前后端分离（前端代码固定放 `web/`） |
 | `pip_packages` | string | 用 `$` 分隔，如 `numpy$pandas$requests` | 空 | 附加 pip 包（空 = 无附加依赖；需要 target_codec 预装 Python） |
 | `apt_packages` | string | 空格分隔，如 `git vim curl` | 空 | 镜像内安装的 APT 工具 |
 | `custom_install_cmd` | string | shell 命令 | 空 | 个性化安装命令，在镜像内 `RUN` 执行 |
-| `enable_playwright` | boolean | — | `false` | 预装 Playwright（pip 包 + chromium 浏览器，有头/无头共用同一浏览器；浏览器固定在 `/opt/ms-playwright`，CLI 全局安装，容器内任意用户可用）。需要 target_codec 预装 Python。与 `enable_fe_framework=vue` 同开时：JS 版 `@playwright/test` 按 pip 版同一版本号安装并共用同一份 chromium（不重复下载），pip 版 CLI 改名 `playwright-py`，`playwright` 命令归 JS 版 |
+| `enable_playwright` | boolean | — | `false` | 预装 Playwright（pip 包 + chromium 浏览器，有头/无头共用同一浏览器；浏览器固定在 `/opt/ms-playwright`，CLI 全局安装，容器内任意用户可用）。需要 target_codec 预装 Python。与 `enable_fe_framework=vue/react` 同开时：JS 版 `@playwright/test` 按 pip 版同一版本号安装并共用同一份 chromium（不重复下载），pip 版 CLI 改名 `playwright-py`，`playwright` 命令归 JS 版 |
 | `enable_oracle_instantclient` | choice | `none` / `runtime_deps_only` / `full` | `none` | Oracle Instant Client 19 安装模式：`none` 不安装；`runtime_deps_only` 只装运行依赖（`libaio1`/`libnsl2`）+ `oracledb==2.5.1` + 环境变量，客户端本体由 compose 从宿主机只读挂载到 `/opt/oracle/instantclient19`（多容器共用）；`full` 完整安装，构建期从 Oracle 官方直链下载 Basic 包解压进镜像（客户端随镜像分发，无需挂载）。需要 target_codec 预装 Python |
 | `preset_envs` | string | 用单个 `》` 分隔，如 `DB_HOST=10.0.0.1》DB_PORT=1521` | 空 | 预设环境变量，注入 app 与 dev 服务（同名值覆盖 Oracle 默认变量；值按字面量处理，`$` 无需转义） |
 | `npm_packages` | string | 用 `$` 分隔，如 `vite$webpack$webpack-cli$vue$react` | 空 | 构建期全局安装的 npm 包（需要 target_codec 含 node24；构建机联网安装，内网容器可直接使用） |
 | `npm_packages_dir` | string | 相对/绝对路径 | `deps/packages` | **Npm Download 产物所在目录**：把该工作流产出的 `packages/` 内容（`*.tgz` + `package.json`）放这里，compose 会把它只读挂载到容器 `/opt/npm-packages`，供 `make npm-install` 或 `bash build.sh` 一键离线安装前端依赖。相对项目根或绝对路径（需 target_codec 含 node24） |
 | `css_framework_install` | choice | `none` / `bootstrap_pack_in_artifact` / `bootstrap_install_via_npm` / `tailwind_pack_in_artifact` / `tailwind_install_via_npm` | `none` | 预装前端框架（版本固定拉最新版）：`bootstrap` / `tailwind` 各有 `*_pack_in_artifact`（构建期下载离线 tgz 随 Artifact 分发，install.sh 解压到 `<项目根>/src/vendor/`）与 `*_install_via_npm`（镜像内 npm 全局安装）两种方式，详见「前端框架预装」；`*_install_via_npm` 需要 target_codec 含 node24 |
-| `enable_fe_framework` | choice | `none` / `vue` | `none` | 前端完整技术栈：`vue` 时**自动启用 Node.js 24**（npm+pnpm+npx），并只在 **dev 镜像**预装 Vue 3 + TypeScript + Vite Plus 完整技术栈（Element Plus / Pinia / Vue Router / VueUse / Tailwind v4 / Reka UI + shadcn-vue / TipTap / Playwright 等，含 `node_modules`）。同时 **`source_layout` 联动为 `febe_separation`**：前端模板由 `make vue-init` 初始化到 `web/`（不在源码根目录或 `app/`），Vue 模板骨架随 `docker/vue-template/` 分发。prod 镜像只保留后端依赖，前端 `dist/` 由 nginx 托管；`image_mode=prod-only` 时自动补建 dev 镜像。`enable_playwright` 同开时 JS 版 `@playwright/test` 与 pip 版 playwright 版本对齐并共用 chromium（pip 版 CLI 改名 `playwright-py`） |
+| `enable_fe_framework` | choice | `none` / `vue` / `react` | `none` | 前端完整技术栈：`vue` 时**自动启用 Node.js 24**（npm+pnpm+npx），并只在 **dev 镜像**预装 Vue 3 + TypeScript + Vite Plus 完整技术栈（Element Plus / Pinia / Vue Router / VueUse / Tailwind v4 / Reka UI + shadcn-vue / TipTap / Playwright 等，含 `node_modules`）；`react` 则为 React 19 + TypeScript + Vite Plus 完整技术栈（shadcn/ui nova + Base UI / React Router 7 / Zustand / TanStack Query / Tailwind v4 / dnd-kit / TipTap / Playwright 等，含 `node_modules`）。两者都会 **`source_layout` 联动为 `febe_separation`**：前端模板由 `make vue-init` / `make react-init` 初始化到 `web/`（不在源码根目录或 `app/`），模板骨架随 `docker/vue-template/` / `docker/react-template/` 分发。prod 镜像只保留后端依赖，前端 `dist/` 由 nginx 托管；`image_mode=prod-only` 时自动补建 dev 镜像。`enable_playwright` 同开时 JS 版 `@playwright/test` 与 pip 版 playwright 版本对齐并共用 chromium（pip 版 CLI 改名 `playwright-py`） |
 | `nginx_mode` | choice | `none` / `nginx_binary` / `nginx_service` | `none` | nginx 托管：`none` 不启用；`nginx_binary` 把 nginx 经 APT 装进镜像（docker-run.sh 启动时拉起，对外端口复用 `app_port`，容器内监听 80）；`nginx_service` 启动独立 nginx compose 服务（`nginx:stable`，宿主机 8080 → 容器 80）。启用时项目根生成 `nginx/default.conf` 配置模板（`api_web` 布局默认 `/api/` 反代后端、`/` 托管 `web/dist` 静态产物）；web 一律打包静态文件托管到 nginx |
 | `enable_db` | choice | `none` / `postgres16` / `mysql8.4` / `mongo9` | `none` | 外挂数据库服务（nginx 由 `nginx_mode` 单独配置，不在本参数中）：任选一个 DB；含 DB 时 app 服务自动 `depends_on` 该 DB 并等待健康检查通过 |
 | `image_mode` | choice | `prod+dev` / `prod-only` / `dev-only` | `prod-only` | `prod+dev`：同时构建 prod 与 dev 镜像；`prod-only`：只构建 prod；`dev-only`：只构建 dev 镜像并用于部署（镜像归档只含该镜像） |
@@ -718,6 +718,40 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
   版本写入同一文件的 `overrides`（pnpm 12 起不再读取 `package.json` 的
   `pnpm` 字段）。Vite+ 环境托管通过 `VP_NODE_MANAGER=no` / `VP_PM_MANAGER=no`
   关闭，运行期不联网下载 Node。
+
+## React 前端技术栈（enable_fe_framework）
+
+`enable_fe_framework=react` 与 `vue` 的启用方式、布局联动完全一致（自动启用
+Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装、prod
+只保留后端依赖、`image_mode=prod-only` 时自动补建 dev 镜像），区别在预装的
+技术栈与 Makefile 目标前缀（`make react-*`）：
+
+- **初始化**：`make react-init` 把模板复制到前端目录 `web/`（已存在
+  `package.json` 时跳过）。
+- **常用命令**：
+  ```bash
+  make react-init     # 初始化模板（含 node_modules）
+  make react-dev      # vp dev --host 0.0.0.0（宿主机 5173）
+  make react-check    # vp check（格式化 + lint + 类型检查）
+  make react-test     # vp test（Vitest）
+  make react-e2e      # Playwright E2E（chromium 已内置）
+  make react-build    # vp build，产物输出到 <前端目录>/dist
+  ```
+- **技术栈**：React 19、TypeScript、React Router 7（数据路由）、Zustand
+  （persist / immer / devtools）、TanStack Query、Axios、React Use、
+  shadcn/ui（`components.json` 中 `style: base-nova`，底座 Base UI）+
+  CVA + clsx + tailwind-merge、Tailwind CSS v4、Lucide（`lucide-react`）、
+  Motion（`motion/react`）、react-resizable-panels、dnd-kit、
+  react-hook-form + zod + @hookform/resolvers、TipTap；工具链 Vite Plus
+  （Rolldown / Oxlint / Oxfmt / Vitest / Vite Task）、`@types/react` /
+  `@types/react-dom`、`@testing-library/react` + `@testing-library/jest-dom`、
+  Stylelint、Commitlint、Playwright（chromium 下载到 `/opt/ms-playwright`）、
+  `rollup-plugin-visualizer`。
+- **类型检查**：由 `vp check` 承担（tsgolint + Oxlint + Oxfmt），无需
+  `vue-tsc` 类独立类型检查工具。
+- **布局/忽略规则/Playwright 共存**：与 Vue 相同；模板骨架放在
+  `docker/react-template/`，根 `.gitignore` / `.dockerignore` 按 `web/`
+  自动追加依赖与构建产物规则。
 
 ## 设计说明
 

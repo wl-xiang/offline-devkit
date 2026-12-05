@@ -9,6 +9,8 @@ from .params import (
     FRAMEWORK_NAMES,
     FRAMEWORK_VENDOR_DIR,
     Params,
+    REACT_STACK_NAME,
+    REACT_TEMPLATE_DIR,
     VUE_STACK_NAME,
     VUE_TEMPLATE_DIR,
 )
@@ -104,7 +106,7 @@ def build_markdown(p, results):
         if p.npm_package_list:
             node_mode += f"（含 {', '.join(p.npm_package_list)} 全局预装）"
         if p.node_dev_only:
-            node_mode += "（Vue 预设自动启用，仅 dev 镜像）"
+            node_mode += "（前端预设自动启用，仅 dev 镜像）"
     else:
         node_mode = "未启用"
     out.append(f"| Node.js / npm | {node_mode} |")
@@ -112,6 +114,11 @@ def build_markdown(p, results):
         out.append(
             f"| Vue 前端技术栈 | {VUE_STACK_NAME}（仅 dev 镜像，含 node_modules；"
             f"模板 `{VUE_TEMPLATE_DIR}`，`make vue-init` 初始化到 `{p.vue_dir}/`） |"
+        )
+    elif p.react_enabled:
+        out.append(
+            f"| React 前端技术栈 | {REACT_STACK_NAME}（仅 dev 镜像，含 node_modules；"
+            f"模板 `{REACT_TEMPLATE_DIR}`，`make react-init` 初始化到 `{p.react_dir}/`） |"
         )
     if p.enable_sync_tool:
         out.append(
@@ -406,9 +413,11 @@ def build_markdown(p, results):
     if p.enable_node:
         out.append("### 前端离线开发（Node.js / npm）")
         out.append("")
-        if p.vue_enabled:
-            out.append("> Vue 预设：依赖已预装在 dev 镜像 `/opt/vue-template`（含"
-                       " `node_modules`），`make vue-init` 后无需 Npm Download；下列流程"
+        if p.fe_enabled:
+            tpl = VUE_TEMPLATE_DIR if p.vue_enabled else REACT_TEMPLATE_DIR
+            out.append(f"> {p.fe_framework.capitalize()} 预设：依赖已预装在 dev 镜像"
+                       f" `{tpl}`（含 `node_modules`），"
+                       f"`make {p.fe_make_prefix}-init` 后无需 Npm Download；下列流程"
                        " 用于额外依赖。")
             out.append("")
         out.append(f"镜像内置 Node.js {p.node_version} + npm + pnpm；Npm Download Action 的"
