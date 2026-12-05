@@ -45,7 +45,7 @@
 | 打包并上传 bundle | `make push`（宿主机需 Python 3.8+ + paramiko）或 `make v-push`（容器内执行，需构建时勾选 enable_sync_tool） |
 | 外挂服务 | {{SERVICES_SUMMARY}}（compose 服务名见 docker/docker-compose.yml） |
 
-{{VUE_NOTE}}
+{{FE_NOTE}}
 非交互场景（Agent / CI）统一用 `./dcrun.sh <命令>`（完整透传任意参数，
 `python -V` / `bash -c '...'` 均可用）；不要用 `make shell` / 交互式 bash
 等待输入。`make run dev <简单命令>` 仅支持各参数均不含 `-` / 引号 / 分号的

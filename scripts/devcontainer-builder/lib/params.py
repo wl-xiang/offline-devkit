@@ -196,15 +196,19 @@ FRAMEWORK_NPM_PACKAGES = {
 FRAMEWORK_VENDOR_DIR = "vendor"
 
 # 前端完整技术栈（enable_fe_framework，单个下拉参数）：
-#   none = 不安装
-#   vue  = 自动启用 Node.js 24（npm + pnpm + npx），并在 **dev 镜像** 内预装
-#          Vue 3 + TypeScript + Vite Plus 完整技术栈；prod 镜像只保留后端依赖，
-#          静态产物由 nginx 托管（前端依赖不进 prod 镜像，减小体积）。
-#          同时 source_layout 联动为 febe_separation：前端代码固定放 web/，
-#          后端放 api/（不在源码根目录散落前端目录）
-FE_FRAMEWORK_CHOICES = ("none", "vue")
+#   none  = 不安装
+#   vue   = 自动启用 Node.js 24（npm + pnpm + npx），并在 **dev 镜像** 内预装
+#           Vue 3 + TypeScript + Vite Plus 完整技术栈；prod 镜像只保留后端依赖，
+#           静态产物由 nginx 托管（前端依赖不进 prod 镜像，减小体积）。
+#   react = 同上，但预装 React 19 + TypeScript + Vite Plus 完整技术栈
+#           （shadcn/ui nova + Base UI、React Router、Zustand、TanStack Query、
+#           Tailwind CSS v4、dnd-kit、TipTap 等）。
+# vue / react 都会把 source_layout 联动为 febe_separation：前端代码固定放 web/，
+# 后端放 api/（不在源码根目录散落前端目录）
+FE_FRAMEWORK_CHOICES = ("none", "vue", "react")
 
 VUE_STACK_NAME = "Vue 3 + TypeScript + Vite Plus"
+REACT_STACK_NAME = "React 19 + TypeScript + Vite Plus"
 
 # 全局安装的 Vue 工具链 CLI（构建期联网安装，运行期离线可用）
 # 注意：@playwright/test 不在此清单——由 Dockerfile.vue.tmpl 检测镜像内 pip 版
@@ -222,11 +226,28 @@ VUE_GLOBAL_CLI_PACKAGES = (
     "@tailwindcss/cli",
 )
 
+# React 技术栈全局 CLI（构建期联网安装，运行期离线可用）。
+# 类型检查由 vp check 承担（无需 vue-tsc 类工具）；@types/react 等只需模板内安装。
+REACT_GLOBAL_CLI_PACKAGES = (
+    "vite-plus",
+    "stylelint",
+    "@commitlint/cli",
+    "@commitlint/config-conventional",
+    "rollup-plugin-visualizer",
+    "shadcn",
+    "tailwindcss",
+    "@tailwindcss/cli",
+)
+
 # Vue 项目模板在镜像内的固定位置（含 node_modules，make vue-init 从此复制）
 VUE_TEMPLATE_DIR = "/opt/vue-template"
 
+# React 项目模板在镜像内的固定位置（含 node_modules，make react-init 从此复制）
+REACT_TEMPLATE_DIR = "/opt/react-template"
+
 # Playwright 浏览器固定目录（与 enable_playwright 的 pip Playwright 共用）
 VUE_PLAYWRIGHT_DIR = "/opt/ms-playwright"
+FE_PLAYWRIGHT_DIR = VUE_PLAYWRIGHT_DIR
 
 # 预设环境变量的分隔符（workflow 输入框无法换行）
 ENV_PRESET_SEPARATOR = "》"
@@ -365,6 +386,16 @@ class Params:
         return self.fe_framework == "vue"
 
     @property
+    def react_enabled(self):
+        """enable_fe_framework=react：安装 React 19 + TypeScript + Vite Plus 技术栈。"""
+        return self.fe_framework == "react"
+
+    @property
+    def fe_enabled(self):
+        """enable_fe_framework 选择任一完整前端技术栈（vue / react）。"""
+        return self.vue_enabled or self.react_enabled
+
+    @property
     def node_in_target(self):
         """target_codec 显式预装 Node.js 24（既有行为：prod/dev 都带 Node）。"""
         return "node24" in self.target_codec
@@ -373,9 +404,9 @@ class Params:
     def enable_node(self):
         """有效启用 Node.js 24（npm + 全局 pnpm + npx）。
 
-        target_codec 含 node24，或 enable_fe_framework=vue（自动激活 Node）。
+        target_codec 含 node24，或 enable_fe_framework=vue/react（自动激活 Node）。
         """
-        return self.node_in_target or self.vue_enabled
+        return self.node_in_target or self.fe_enabled
 
     @property
     def node_in_prod(self):
@@ -384,14 +415,38 @@ class Params:
 
     @property
     def node_dev_only(self):
-        """Node 由 Vue 预设自动带出且 target_codec 未显式含 node24：只装进 dev 镜像。"""
-        return self.vue_enabled and not self.node_in_target
+        """Node 由前端预设自动带出且 target_codec 未显式含 node24：只装进 dev 镜像。"""
+        return self.fe_enabled and not self.node_in_target
 
     @property
     def vue_dir(self):
         """Vue 项目目录：固定 web/（enable_fe_framework=vue 时 source_layout
         联动为 febe_separation，见 validate()——前端代码不进 app/ 或源码根目录）。"""
         return "web"
+
+    @property
+    def react_dir(self):
+        """React 项目目录：固定 web/（与 Vue 相同的布局约束）。"""
+        return "web"
+
+    @property
+    def fe_dir(self):
+        """当前前端技术栈的项目目录（vue/react 均为 web/）。"""
+        return "web"
+
+    @property
+    def fe_template_dirname(self):
+        """模板骨架在 docker/ 下的目录名（vue-template / react-template）。"""
+        if self.vue_enabled:
+            return "vue-template"
+        if self.react_enabled:
+            return "react-template"
+        return ""
+
+    @property
+    def fe_make_prefix(self):
+        """Makefile 前端目标前缀（vue / react）。"""
+        return self.fe_framework if self.fe_enabled else ""
 
     @property
     def is_febe_separation(self):
@@ -943,9 +998,9 @@ def validate(p):
     # 只能放 web/（前后端分离），不允许散落在源码根目录或 app/
     if p.fe_framework != "none" and p.source_layout != "febe_separation":
         p.source_layout = "febe_separation"
-    # Vue 前端技术栈只安装在 dev 镜像；prod-only 时自动补建 dev 镜像，
+    # Vue / React 前端技术栈只安装在 dev 镜像；prod-only 时自动补建 dev 镜像，
     # 保证 prod 镜像保持只含后端依赖（前端静态产物由 nginx 托管）
-    if p.vue_enabled and not p.dev_tools_enabled:
+    if p.fe_enabled and not p.dev_tools_enabled:
         p.build_dev_image = True
     return p
 
