@@ -535,16 +535,25 @@ def _go_stage(p):
 
 
 def _go_block(p):
-    """Golang 工具链安装块：python+go 组合时 COPY --from=golang 到最终镜像
-    （纯 golang 时工具链已在基础镜像内，无需本块）。"""
-    if not (p.python_enabled and p.go_enabled):
+    """Golang 运行环境块：python+go 组合时 COPY --from=golang 复制工具链；
+    所有 Go 环境都把 GOCACHE 指到 /tmp（容器内常以宿主机非 root UID 运行，
+    HOME 下的默认缓存目录不可写）。"""
+    if not p.go_enabled:
         return ""
-    return (
-        f"\n# ---- Golang {p.go_version} 工具链（python+go 组合：从官方 golang 镜像复制） ----\n"
-        "COPY --from=golang /usr/local/go /usr/local/go\n"
-        "ENV PATH=/usr/local/go/bin:/go/bin:${PATH} \\\n"
-        "    GOPATH=/go\n"
+    parts = []
+    if p.python_enabled:
+        parts.append(
+            f"\n# ---- Golang {p.go_version} 工具链（python+go 组合：从官方 golang 镜像复制） ----\n"
+            "COPY --from=golang /usr/local/go /usr/local/go\n"
+            "ENV PATH=/usr/local/go/bin:/go/bin:${PATH} \\\n"
+            "    GOPATH=/go\n"
+        )
+    parts.append(
+        "\n# Go 构建缓存指到 /tmp（容器以宿主机 UID 运行时 HOME 不可写；"
+        "可覆盖 GOCACHE 自定义）\n"
+        "ENV GOCACHE=/tmp/go-build\n"
     )
+    return "".join(parts)
 
 
 def _golang_mods_block(p):
@@ -565,7 +574,7 @@ def _golang_mods_block(p):
         "    && go mod init devcontainer.local/preload \\\n"
         f"    && go get {' '.join(mods)} \\\n"
         "    && go mod download all \\\n"
-        "    && chmod -R a+rX /go/pkg/mod \\\n"
+        "    && chmod -R a+rwX /go/pkg/mod \\\n"
         "    && cd / && rm -rf /tmp/gomod-preload\n"
     )
 
