@@ -288,8 +288,10 @@ NPM_OTHER_REGISTRY = "Other (custom URL)"
 # 自定义 npm 源会拼进 Dockerfile 的 RUN 命令，限制为安全的 URL 字符
 NPM_REGISTRY_URL_RE = re.compile(r"^https?://[A-Za-z0-9._~:/\[\]@%+=,-]+$")
 
-# npm 离线包目录会拼进 compose / Makefile / install.sh，限制为安全路径字符
-NPM_PACKAGES_DIR_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+# npm 离线包目录的固定默认值（workflow 不再暴露该参数）：相对 docker/
+# （compose 项目目录）解析，即 docker/deps/packages；运行时可用环境变量
+# NPM_PACKAGES_DIR 覆盖（compose / Makefile / build.sh 均读取）。
+NPM_PACKAGES_DIR_DEFAULT = "deps/packages"
 
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -363,7 +365,6 @@ class Params:
     npm_packages: str
     npm_registry: str
     npm_custom_registry_url: str
-    npm_packages_dir: str
     css_framework_install: str
     fe_framework: str
     source_layout: str
@@ -372,7 +373,6 @@ class Params:
     build_dev_image: bool
     dev_image_only: bool
     image_prefix: str
-    app_source_dir: str
     app_port: str
     env_file: str
     enable_sync_tool: bool
@@ -700,6 +700,12 @@ class Params:
         return ORACLE_CLIENT_DIR
 
     @property
+    def npm_packages_dir(self):
+        """Npm Download 产物目录（固定默认值；运行时可用环境变量
+        NPM_PACKAGES_DIR 覆盖 compose/Makefile 的挂载源）。"""
+        return NPM_PACKAGES_DIR_DEFAULT
+
+    @property
     def npm_packages_mount(self):
         """npm 离线包目录：空字符串表示不挂载。"""
         if not self.enable_node or not self.npm_packages_dir:
@@ -786,19 +792,12 @@ class Params:
 
     @property
     def mount_path(self):
-        """容器 /app 的挂载源。${SRC_ROOT:-../app/}（febe_separation 布局为
+        """容器 /app 的挂载源：${SRC_ROOT:-../app/}（febe_separation 布局为
         ${SRC_ROOT:-../api/}）由 docker compose 在运行时解析（默认 = 项目根下
         的应用源码目录；SRC_ROOT 相对 compose 项目目录 docker/ 解析，../ 即
-        项目根）；app_source_dir 为相对 SRC_ROOT 的子目录（或绝对路径）。
-        SELinux Enforcing 主机可在 compose 挂载行末尾手动追加 :z。"""
-        default_root = "../" + self.app_dir + "/"
-        if self.app_source_dir == ".":
-            src = "${SRC_ROOT:-" + default_root + "}"
-        elif self.app_source_dir.startswith("/"):
-            src = self.app_source_dir.rstrip("/") or "/"
-        else:
-            src = "${SRC_ROOT:-" + default_root + "}/" + self.app_source_dir.strip("/")
-        return f"{src}:/app"
+        项目根）。需要只挂子目录或源码在项目外的绝对路径时，改 docker/.env 的
+        SRC_ROOT。SELinux Enforcing 主机可在 compose 挂载行末尾手动追加 :z。"""
+        return "${SRC_ROOT:-../" + self.app_dir + "/}:/app"
 
     @property
     def timezone_volumes(self):
@@ -841,7 +840,6 @@ def load():
         npm_packages=_env("NPM_PACKAGES", ""),
         npm_registry=_env("NPM_REGISTRY", "Official (npmjs.org)"),
         npm_custom_registry_url=_env("NPM_CUSTOM_REGISTRY_URL", ""),
-        npm_packages_dir=_env("NPM_PACKAGES_DIR", "deps/packages"),
         css_framework_install=_env("CSS_FRAMEWORK_INSTALL", "none").strip().lower(),
         fe_framework=_env("ENABLE_FE_FRAMEWORK", "none").strip().lower(),
         source_layout=_env("SOURCE_LAYOUT", "single_app").strip().lower(),
@@ -850,7 +848,8 @@ def load():
         build_dev_image=_env_bool("BUILD_DEV_IMAGE", True),
         dev_image_only=_env_bool("DEV_IMAGE_ONLY", False),
         image_prefix=_env("IMAGE_PREFIX", "mydevc1"),
-        app_source_dir=_env("APP_SOURCE_DIR", "."),
+        # app 源码目录固定挂载 SRC_ROOT（默认项目根下的 app/ 或 api/）；
+        # 只挂子目录/外部源码时改 docker/.env 的 SRC_ROOT
         # app_port 不再是 workflow 输入：固定 3000:3000（改端口直接编辑
         # 生成的 docker-compose.yml / 通过 compose 覆盖）
         app_port="3000:3000",
@@ -969,11 +968,6 @@ def validate(p):
                 f"npm 包名非法（仅允许 name / @scope/name，可带 @版本；"
                 f"多个包请用 $ 分隔）: {pkg!r}"
             )
-    if not NPM_PACKAGES_DIR_RE.match(p.npm_packages_dir):
-        raise ParamError(
-            f"npm_packages_dir 非法（仅允许字母/数字/./_/-，相对项目根或绝对路径，"
-            f"不支持 ~ 展开）: {p.npm_packages_dir!r}"
-        )
 
     # 预设环境变量：KEY=VALUE，多个用 》 分隔；校验名称并拒绝重复键
     seen_env = set()
@@ -998,12 +992,6 @@ def validate(p):
         raise ParamError(
             f"image_prefix 非法（仅允许小写字母/数字/./_/-，且以字母或数字开头）: "
             f"{p.image_prefix!r}"
-        )
-    if not p.app_source_dir.strip():
-        raise ParamError("app_source_dir 不能为空")
-    if p.app_source_dir.startswith("~"):
-        raise ParamError(
-            "app_source_dir 不支持 ~ 展开，请写绝对路径或在应用根目录使用 '.'"
         )
     if p.go_version not in GO_VERSION_CHOICES:
         raise ParamError(
@@ -1030,9 +1018,6 @@ def validate(p):
         if any(ch.isspace() for ch in pkg):
             raise ParamError(f"pip 包名含空白字符（多个包请用 $ 分隔）: {pkg!r}")
 
-    # 规范化挂载路径：去掉多余的尾部斜杠
-    if len(p.app_source_dir) > 1 and p.app_source_dir != "/":
-        p.app_source_dir = p.app_source_dir.rstrip("/") or "."
     # 前端完整技术栈（enable_fe_framework 非 none）联动源码布局：前端代码按约定
     # 只能放 web/（前后端分离），不允许散落在源码根目录或 app/
     if p.fe_framework != "none" and p.source_layout != "febe_separation":
@@ -1064,7 +1049,6 @@ WORKFLOW_INPUTS = (
     ("enable_oracle_instantclient", "ENABLE_ORACLE_INSTANTCLIENT", "choice", "none"),
     ("preset_envs", "PRESET_ENVS", "string", ""),
     ("npm_packages", "NPM_PACKAGES", "string", ""),
-    ("npm_packages_dir", "NPM_PACKAGES_DIR", "string", "deps/packages"),
     ("css_framework_install", "CSS_FRAMEWORK_INSTALL", "choice", "none"),
     ("enable_fe_framework", "ENABLE_FE_FRAMEWORK", "choice", "none"),
     ("nginx_mode", "NGINX_MODE", "choice", "none"),
@@ -1072,7 +1056,6 @@ WORKFLOW_INPUTS = (
     ("image_mode", "IMAGE_MODE", "choice", "prod-only"),
     ("image_prefix", "IMAGE_PREFIX", "string", "mydevc1"),
     ("image_tag", "IMAGE_TAG", "choice", "latest"),
-    ("app_source_dir", "APP_SOURCE_DIR", "string", "."),
     ("env_file", "ENV_FILE", "string", ""),
     ("enable_sync_tool", "ENABLE_SYNC_TOOL", "boolean", "false"),
 )

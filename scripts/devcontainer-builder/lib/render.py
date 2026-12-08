@@ -435,7 +435,6 @@ def _base_mapping(p):
         "PROD_IMAGE": p.prod_image,
         "APP_IMAGE": p.app_image,
         "APP_BUILD_TARGET": p.app_build_target,
-        "APP_SOURCE_DIR": p.app_source_dir,
         "APP_VOLUME": json.dumps(p.mount_path),
         # 占位入口按 target_codec 生成：python3.13 → main.py，golang1.26 → main.go
         "PYTHON_ENABLED": "1" if p.python_enabled else "0",
@@ -2229,9 +2228,10 @@ def _agent_readme_section(p):
 | --- | --- |
 {table}
 
-- 容器把应用源码目录（`app/`，febe_separation 布局为 `api/`；app_source_dir
-  指定子目录时以该子目录为准）挂载为 `/app`，工作目录固定 `/app`；容器内修改
-  会直接写回宿主机。命令里的脚本路径相对该目录写（`app/test1.py` → `test1.py`）。
+- 容器把应用源码目录（`app/`，febe_separation 布局为 `api/`）挂载为 `/app`，
+  工作目录固定 `/app`；容器内修改会直接写回宿主机。命令里的脚本路径相对该
+  目录写（`app/test1.py` → `test1.py`）。需要只挂子目录或源码在项目外时，
+  改 `docker/.env` 的 `SRC_ROOT`（如 `../app/services/api/` 或绝对路径）。
 - **宿主机即使存在 `python` / `pytest` / `npm`，也不要用来运行项目代码或安装依赖**：
   宿主环境与镜像不一致，所有验证都应以容器内结果为准。
 - 非交互场景（Agent / CI）**推荐统一用 `./dcrun.sh <命令>`**：完整透传任意参数

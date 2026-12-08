@@ -75,15 +75,10 @@ on:
         required: false
         default: ''
       npm_packages:
-        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24 / node).'
+        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24 / node). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
         type: string
         required: false
         default: ''
-      npm_packages_dir:
-        description: 'Host folder holding the Npm Download artifact (its packages/ content: *.tgz + package.json). It is mounted read-only at /opt/npm-packages so `make npm-install` / `bash docker/build.sh` can install frontend dependencies offline. Relative values resolve against the docker/ folder (the compose project directory; default deps/packages = docker/deps/packages, created by docker/init-deps.sh) or absolute. Requires a Node.js target_codec (node24 / node).'
-        type: string
-        required: true
-        default: 'deps/packages'
       css_framework_install:
         description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node24 / node). See repo docs for details.'
         type: choice
@@ -145,13 +140,8 @@ on:
         options:
           - 'latest'
           - 'timestamp'
-      app_source_dir:
-        description: 'Subdirectory of the project root mounted into the container as /app (default "." = whole root; the project root is passed to install.sh at install time). App port is fixed to 3000:3000; SELinux :z hints are embedded as comments in the generated docker-compose.yml'
-        type: string
-        required: true
-        default: '.'
       env_file:
-        description: 'Env file(s) whose variables are injected into the app service (same as docker compose env_file), comma/space separated and relative to the project root or absolute (e.g. .env). Empty = none.'
+        description: 'Env file(s) whose variables are injected into the app service (same as docker compose env_file), comma/space separated and relative to the app source root (${SRC_ROOT:-../app/}) or absolute (e.g. .env). Empty = none. App port is fixed to 3000:3000; SELinux :z hints and SRC_ROOT/NPM_PACKAGES_DIR overrides are documented as comments in the generated docker-compose.yml / docker/.env.example.'
         type: string
         required: false
         default: ''
@@ -213,7 +203,6 @@ jobs:
           PRESET_ENVS: ${{ inputs.preset_envs }}
           NPM_PACKAGES: ${{ inputs.npm_packages }}
           NPM_REGISTRY: 'Official (npmjs.org)'
-          NPM_PACKAGES_DIR: ${{ inputs.npm_packages_dir }}
           CSS_FRAMEWORK_INSTALL: ${{ inputs.css_framework_install }}
           ENABLE_FE_FRAMEWORK: ${{ inputs.enable_fe_framework }}
           SOURCE_LAYOUT: ${{ inputs.source_layout }}
@@ -225,7 +214,6 @@ jobs:
           DEV_IMAGE_ONLY: ${{ inputs.image_mode == 'dev-only' }}
           IMAGE_PREFIX: ${{ inputs.image_prefix }}
           IMAGE_TAG: ${{ inputs.image_tag }}
-          APP_SOURCE_DIR: ${{ inputs.app_source_dir }}
           ENV_FILE: ${{ inputs.env_file }}
           ENABLE_SYNC_TOOL: ${{ inputs.enable_sync_tool }}
           IMAGE_MODE: ${{ inputs.image_mode }}
@@ -685,7 +673,6 @@ jobs:
               "enable_oracle_instantclient": ("none", "choice"),
               "preset_envs": ("", "string"),
               "npm_packages": ("", "string"),
-              "npm_packages_dir": ("deps/packages", "string"),
               "css_framework_install": ("none", "choice"),
               "enable_fe_framework": ("none", "choice"),
               "nginx_mode": ("none", "choice"),
@@ -693,7 +680,6 @@ jobs:
               "image_mode": ("prod-only", "choice"),
               "image_prefix": ("mydevc1", "string"),
               "image_tag": ("latest", "choice"),
-              "app_source_dir": (".", "string"),
               "env_file": ("", "string"),
               "enable_sync_tool": ("false", "boolean"),
           }
