@@ -63,6 +63,8 @@ def main():
           f"mirror={p.pip_mirror} ts={p.ts} (UTC+8) image_tag={p.tag}")
     print(f"  pip_packages={p.pip_package_list} apt_packages={p.apt_package_list} "
           f"build_dev_image={p.build_dev_image} dev_image_only={p.dev_image_only}")
+    if p.go_enabled:
+        print(f"  golang={p.go_version} golang_mods={p.golang_mod_list}")
     print(f"  db service (enable_db={p.db_service}) "
           f"postgres={p.enable_postgres} mysql={p.enable_mysql} "
           f"mongo={p.enable_mongo} db_depends={p.has_db_service}")

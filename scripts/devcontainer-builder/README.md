@@ -91,16 +91,17 @@ scripts/devcontainer-builder/
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `PLATFORM` | `linux-arm64` | `linux-amd64` / `linux-arm64` |
-| `TARGET_CODEC` | `python3.13` | 预装语言环境（6 个组合：`python3.13` / `golang1.26` / `python3.13 + golang1.26` 及各自的 `+ node24(npm+pnpm+npx)` 变体；node24 = npm + 全局 pnpm + npx，Python 固定 3.13、Go 固定 1.26、Node 固定 24） |
+| `TARGET_CODEC` | `python3.13` | 预装语言环境（10 个选项：`python3.13` / `golang1.26` / `python3.13 + golang1.26` 及各自的 `+ node24(npm+pnpm+npx)` 变体，另加 `none` / `node` / `golang1.20` / `python3.13 + golang1.20`；node24 = npm + 全局 pnpm + npx，`node` = 仅 Node.js 24，`none` = 不预装语言运行时。Python 固定 3.13、Node 固定 24，Go 由选项决定 1.26 / 1.20） |
 | `GLIBC_VERSION` | `2.28` | 固定值（workflow 不再暴露），控制 manylinux 标签 |
 | `PIP_MIRROR` | `pypi.org` | 固定值（workflow 不再暴露），pip 源 |
 | `PIP_PACKAGES` | 空 | `$` 分隔的 pip 包列表 |
+| `GOLANG_MODS` | 空 | `$` 分隔的 Go 模块（可带 `@版本`，如 `github.com/gin-gonic/gin@v1.10.0`），构建期在临时模块中 `go get` + `go mod download` 写入 `/go/pkg/mod`，容器内离线可用（需 target_codec 含 Golang） |
 | `APT_PACKAGES` | 空 | 空格分隔的 APT 包 |
 | `CUSTOM_INSTALL_CMD` | 空 | 镜像内的个性化安装命令 |
 | `ENABLE_ORACLE_INSTANTCLIENT` | `none` | `none` / `runtime_deps_only`（运行依赖 + 环境变量 + `oracledb==2.5.1`，客户端由 compose 挂载）/ `full`（运行时依赖 + 官方 Basic 包完整安装进镜像） |
 | `PRESET_ENVS` | 空 | 预设环境变量，单个 `》` 分隔的 `KEY=VALUE`（注入 app/dev 服务） |
 | `NODE_VERSION` | `24` | 固定值（workflow 不再暴露） |
-| `GO_VERSION` | `1.26` | 固定值（workflow 不再暴露） |
+| `GO_VERSION` | 由 target_codec 决定（1.26 / 1.20） | 固定值（workflow 不再暴露），golang1.20 系列用 1.20，其余 1.26 |
 | `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 node24） |
 | `NPM_REGISTRY` | `Official (npmjs.org)` | 固定为官方源（workflow 不再暴露） |
 | `NPM_PACKAGES_DIR` | `deps/packages` | Npm Download 产物目录，只读挂载到 `/opt/npm-packages`；相对值相对 docker/ 目录（compose 项目目录）解析，默认 docker/deps/packages（init-deps.sh 生成）。compose/Makefile/.env 中的相对值自动补 `./` 前缀（compose 把裸相对路径当命名卷） |
@@ -111,9 +112,7 @@ scripts/devcontainer-builder/
 | `IMAGE_PREFIX` | `mydevc1` | 镜像名前缀（prod `<prefix>:<tag>` / dev `<prefix>-dev:<tag>`；Artifact 名为 `<prefix>_devcontainer_<arch>_<ts>`） |
 | `IMAGE_TAG` | `latest` | 镜像 TAG：`latest`（默认）或 `timestamp`（构建时间戳，UTC+8） |
 | `APP_SOURCE_DIR` | `.` | 挂载为 /app 的源码目录（不支持 `~`） |
-| `APP_PORT` | `3000:3000` | 端口映射 `host:container`（单端口等价同端口）；启用 nginx 时只暴露容器端口 |
 | `ENV_FILE` | 空 | 注入 app 服务的 env 文件，逗号/空格分隔 |
-| `SELINUX_RELABEL` | `false` | 挂载追加 `:z`（SELinux Enforcing 主机） |
 | `ENABLE_SYNC_TOOL` | `false` | 构建代码同步工具（v-push）运行环境：最小 `python:3.11-slim` + paramiko 镜像，固定名 `devcontainer-vpush:py311`（与 `image_prefix` / `image_tag` 无关），compose 服务 `v-push`（profile=`v-push`，restart=no，项目根含 `scripts/` 挂载到 `/project`）；Makefile 生成 `make v-push`（容器内一次性执行 push-bundle.sh），install.sh 导入镜像时本机已存在该镜像则只跳过这一个镜像 |
 | `DEVCONTAINER_SKIP_DOCKER` | 空 | 置 `1` 跳过 docker 步骤（本地联调） |
 

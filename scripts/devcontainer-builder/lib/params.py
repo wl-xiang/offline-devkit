@@ -22,9 +22,10 @@ ARCH_MAP = {
     "linux-arm64": ("arm64", "aarch64"),
 }
 
-# 预装语言环境（target_codec，单个下拉参数）：python / golang / node24 的组合。
-# node24 含 npm + 全局 pnpm + npx（npx 随 npm）。python 版本固定 3.13、
-# golang 固定 1.26、node 固定 24（不再单独暴露为输入）。
+# 预装语言环境（target_codec，单个下拉参数）：python / golang / node 的组合。
+# node24 含 npm + 全局 pnpm + npx（npx 随 npm），node 为同版本 Node.js 的
+# 简写（仅 Node，无 Python/Go）。python 版本固定 3.13、node 固定 24；
+# golang 支持 1.26（默认）与 1.20 两个版本，由选项文本决定。
 TARGET_CODEC_CHOICES = (
     "python3.13",
     "python3.13 + node24(npm+pnpm+npx)",
@@ -32,11 +33,31 @@ TARGET_CODEC_CHOICES = (
     "golang1.26 + node24(npm+pnpm+npx)",
     "python3.13 + golang1.26",
     "python3.13 + golang1.26 + node24(npm+pnpm+npx)",
+    "none",
+    "node",
+    "golang1.20",
+    "python3.13 + golang1.20",
 )
 
 PYTHON_VERSION = "3.13"
 GO_VERSION = "1.26"
+GO_VERSION_CHOICES = ("1.20", "1.26")
 NODE_VERSION = "24"
+
+# target_codec 选项 → 预装 Go 版本（未预装 Go 的选项不在表中）
+TARGET_CODEC_GO_VERSIONS = {
+    "golang1.26": "1.26",
+    "golang1.26 + node24(npm+pnpm+npx)": "1.26",
+    "python3.13 + golang1.26": "1.26",
+    "python3.13 + golang1.26 + node24(npm+pnpm+npx)": "1.26",
+    "golang1.20": "1.20",
+    "python3.13 + golang1.20": "1.20",
+}
+
+# 无 Python / Go 且仅本参数的 target_codec：none = 不预装任何语言运行时，
+# node = 仅 Node.js 24（npm + pnpm + npx）
+TARGET_CODEC_NONE = "none"
+TARGET_CODEC_NODE = "node"
 
 # 外挂 DB 服务（enable_db，单个下拉参数；nginx 不在此列，由 nginx_mode 决定）。
 # DB 服务启用时 app 服务自动 depends_on（等待健康检查通过），无需用户配置；
@@ -58,7 +79,7 @@ DB_SERVICE_IMAGES = {
 # nginx 托管模式（nginx_mode，单个下拉参数）：
 #   none          = 不启用 nginx（默认）
 #   nginx_binary  = nginx 经 APT 安装进镜像内，容器启动时由 docker-run.sh 拉起，
-#                   对外端口复用 app_port（容器内 nginx 监听 80 反代到应用端口）
+#                   对外端口固定宿主机 3000（容器内 nginx 监听 80 反代到应用端口）
 #   nginx_service = 独立 nginx compose 服务（nginx:stable，宿主机 8080 → 容器 80）
 # 两种启用模式下根目录都会生成 nginx/ 配置模板目录；web 静态产物
 # （febe_separation 布局的 web/dist/）统一托管到 nginx。
@@ -279,6 +300,12 @@ NPM_PACKAGE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Go 模块（模块路径 + 可选 @版本/分支），会拼进 Dockerfile 的 go get 命令，
+# 同样排除空白与 shell 元字符
+GO_MODULE_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._~/-]*(@[A-Za-z0-9._+~-]+)?$"
+)
+
 # 产物/镜像时间戳统一使用东八区（UTC+8）
 TZ_CN = timezone(timedelta(hours=8), name="UTC+8")
 
@@ -325,6 +352,7 @@ class Params:
     glibc_version: str
     pip_mirror: str
     pip_packages: str
+    golang_mods: str
     apt_packages: str
     custom_install_cmd: str
     enable_playwright: bool
@@ -347,7 +375,6 @@ class Params:
     app_source_dir: str
     app_port: str
     env_file: str
-    selinux_relabel: bool
     enable_sync_tool: bool
     image_tag: str
     ts: str
@@ -377,8 +404,8 @@ class Params:
 
     @property
     def go_enabled(self):
-        """target_codec 预装 Golang（golang1.26）。"""
-        return "golang1.26" in self.target_codec
+        """target_codec 预装 Golang（golang1.20 / golang1.26 系列）。"""
+        return self.target_codec in TARGET_CODEC_GO_VERSIONS
 
     @property
     def vue_enabled(self):
@@ -397,8 +424,8 @@ class Params:
 
     @property
     def node_in_target(self):
-        """target_codec 显式预装 Node.js 24（既有行为：prod/dev 都带 Node）。"""
-        return "node24" in self.target_codec
+        """target_codec 显式预装 Node.js 24（node24 或 node；prod/dev 都带 Node）。"""
+        return "node24" in self.target_codec or self.target_codec == TARGET_CODEC_NODE
 
     @property
     def enable_node(self):
@@ -513,6 +540,11 @@ class Params:
     @property
     def pip_package_list(self):
         return [x.strip() for x in self.pip_packages.split("$") if x.strip()]
+
+    @property
+    def golang_mod_list(self):
+        """golang_mods：Go 模块清单（$ 分隔，可带 @version）。"""
+        return [x.strip() for x in self.golang_mods.split("$") if x.strip()]
 
     @property
     def preinstall_pip_packages(self):
@@ -758,7 +790,7 @@ class Params:
         ${SRC_ROOT:-../api/}）由 docker compose 在运行时解析（默认 = 项目根下
         的应用源码目录；SRC_ROOT 相对 compose 项目目录 docker/ 解析，../ 即
         项目根）；app_source_dir 为相对 SRC_ROOT 的子目录（或绝对路径）。
-        SELinux Enforcing 主机可追加 :z 重打标签。"""
+        SELinux Enforcing 主机可在 compose 挂载行末尾手动追加 :z。"""
         default_root = "../" + self.app_dir + "/"
         if self.app_source_dir == ".":
             src = "${SRC_ROOT:-" + default_root + "}"
@@ -766,7 +798,7 @@ class Params:
             src = self.app_source_dir.rstrip("/") or "/"
         else:
             src = "${SRC_ROOT:-" + default_root + "}/" + self.app_source_dir.strip("/")
-        return f"{src}:/app{':z' if self.selinux_relabel else ''}"
+        return f"{src}:/app"
 
     @property
     def timezone_volumes(self):
@@ -793,6 +825,7 @@ def load():
         glibc_version=_env("GLIBC_VERSION", "2.28"),
         pip_mirror=_env("PIP_MIRROR", "pypi.org"),
         pip_packages=_env("PIP_PACKAGES", ""),
+        golang_mods=_env("GOLANG_MODS", ""),
         apt_packages=_env("APT_PACKAGES", ""),
         custom_install_cmd=_env("CUSTOM_INSTALL_CMD", ""),
         enable_playwright=_env_bool("ENABLE_PLAYWRIGHT", False),
@@ -801,7 +834,10 @@ def load():
         ).lower(),
         preset_envs=_env("PRESET_ENVS", ""),
         node_version=_env("NODE_VERSION", NODE_VERSION),
-        go_version=_env("GO_VERSION", GO_VERSION),
+        # Go 版本由 target_codec 决定（golang1.20 / golang1.26 系列）
+        go_version=TARGET_CODEC_GO_VERSIONS.get(
+            _env("TARGET_CODEC", "python3.13"), GO_VERSION
+        ),
         npm_packages=_env("NPM_PACKAGES", ""),
         npm_registry=_env("NPM_REGISTRY", "Official (npmjs.org)"),
         npm_custom_registry_url=_env("NPM_CUSTOM_REGISTRY_URL", ""),
@@ -815,11 +851,10 @@ def load():
         dev_image_only=_env_bool("DEV_IMAGE_ONLY", False),
         image_prefix=_env("IMAGE_PREFIX", "mydevc1"),
         app_source_dir=_env("APP_SOURCE_DIR", "."),
-        # app_port 显式置空 = 不映射端口（workflow 总会设置该变量）
-        app_port=(os.environ["APP_PORT"].strip()
-                  if "APP_PORT" in os.environ else "3000:3000"),
+        # app_port 不再是 workflow 输入：固定 3000:3000（改端口直接编辑
+        # 生成的 docker-compose.yml / 通过 compose 覆盖）
+        app_port="3000:3000",
         env_file=_env("ENV_FILE", ""),
-        selinux_relabel=_env_bool("SELINUX_RELABEL", False),
         enable_sync_tool=_env_bool("ENABLE_SYNC_TOOL", False),
         image_tag=_env("IMAGE_TAG", "latest"),
         ts=datetime.now(TZ_CN).strftime("%Y%m%d-%H%M%S"),
@@ -970,19 +1005,23 @@ def validate(p):
         raise ParamError(
             "app_source_dir 不支持 ~ 展开，请写绝对路径或在应用根目录使用 '.'"
         )
-    if p.app_port:
-        parts = p.app_port.split(":")
-        if len(parts) > 2 or not all(
-            x.isdigit() and 1 <= int(x) <= 65535 for x in parts
-        ):
+    if p.go_version not in GO_VERSION_CHOICES:
+        raise ParamError(
+            f"不支持的 Go 版本: {p.go_version!r}，可选: "
+            f"{', '.join(GO_VERSION_CHOICES)}"
+        )
+    # golang_mods 只在 target_codec 预装 Golang 时可用
+    if p.golang_mod_list and not p.go_enabled:
+        raise ParamError(
+            "golang_mods 需要 target_codec 预装 Golang"
+            "（golang1.20 / golang1.26 系列）"
+        )
+    for mod in p.golang_mod_list:
+        if not GO_MODULE_RE.match(mod):
             raise ParamError(
-                "app_port 必须是 1-65535 的端口号，或 host:container 端口映射"
-                f"（如 3000:3000）: {p.app_port!r}"
+                "Go 模块名非法（仅允许模块路径，可带 @版本，如 "
+                f"github.com/gin-gonic/gin@v1.10.0；多个包请用 $ 分隔）: {mod!r}"
             )
-        if len(parts) == 1:
-            p.app_port = f"{int(parts[0])}:{int(parts[0])}"
-        else:
-            p.app_port = f"{int(parts[0])}:{int(parts[1])}"
     for path in p.env_file_list:
         if path.startswith("~"):
             raise ParamError(f"env_file 不支持 ~ 展开: {path!r}")
@@ -1018,6 +1057,7 @@ WORKFLOW_INPUTS = (
     ("target_codec", "TARGET_CODEC", "choice", "python3.13"),
     ("source_layout", "SOURCE_LAYOUT", "choice", "single_app"),
     ("pip_packages", "PIP_PACKAGES", "string", ""),
+    ("golang_mods", "GOLANG_MODS", "string", ""),
     ("apt_packages", "APT_PACKAGES", "string", ""),
     ("custom_install_cmd", "CUSTOM_INSTALL_CMD", "string", ""),
     ("enable_playwright", "ENABLE_PLAYWRIGHT", "boolean", "false"),
@@ -1033,9 +1073,7 @@ WORKFLOW_INPUTS = (
     ("image_prefix", "IMAGE_PREFIX", "string", "mydevc1"),
     ("image_tag", "IMAGE_TAG", "choice", "latest"),
     ("app_source_dir", "APP_SOURCE_DIR", "string", "."),
-    ("app_port", "APP_PORT", "string", "3000:3000"),
     ("env_file", "ENV_FILE", "string", ""),
-    ("selinux_relabel", "SELINUX_RELABEL", "boolean", "false"),
     ("enable_sync_tool", "ENABLE_SYNC_TOOL", "boolean", "false"),
 )
 

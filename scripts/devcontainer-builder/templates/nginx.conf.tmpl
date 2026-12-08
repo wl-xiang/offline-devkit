@@ -1,8 +1,8 @@
 # 由 scripts/devcontainer-builder 生成（nginx_mode={{NGINX_MODE}}，布局
 # {{SOURCE_LAYOUT}}），安装到项目根 nginx/default.conf，可按需修改。
 # nginx_service 模式：由独立 nginx 服务挂载（compose 把宿主机 8080 发布到
-# 容器 80）；nginx_binary 模式：由 app 容器内的 nginx 加载（容器 80 端口，
-# app_port 的宿主机端口已发布到容器 80）。
+# 容器 80）；nginx_binary 模式：由 app 容器内的 nginx 加载（compose 已把
+# 宿主机 3000 发布到容器 80）。
 server {
     listen 80;
     server_name _;

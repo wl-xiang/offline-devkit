@@ -15,7 +15,6 @@ from .params import (
     FE_PLAYWRIGHT_DIR,
     FRAMEWORK_NAMES,
     FRAMEWORK_VENDOR_DIR,
-    GO_VERSION,
     NGINX_IMAGE,
     NPM_PACKAGES_CONTAINER_DIR,
     Params,
@@ -64,6 +63,8 @@ _DEV_SERVICE_TMPL = """\
     pull_policy: never
     user: "${HOST_UID:-0}:${HOST_GID:-0}"
     volumes:
+      # SELinux Enforcing 主机（CentOS/RHEL 等）若容器内报 Permission denied，
+      # 在本行末尾追加 :z 重打标签（如 ../app/:/app:z / ../api/:/app:z）
       - {{APP_VOLUME}}
 {{DEV_EXTRA_VOLUMES}}    networks:
       - app-net
@@ -92,8 +93,10 @@ _PUSH_SERVICE_TMPL = """\
       HOME: {{SYNC_HOME}}
     volumes:
       # 项目根读写挂载：包含 scripts/（push-bundle.sh / manifest.txt / .env）、
-      # .gitignore 与 bundles/ 产物目录；v-push 在容器内按清单打包并写回宿主机
-      - ../:{{SYNC_WORKDIR}}{{SELINUX_SUFFIX}}
+      # .gitignore 与 bundles/ 产物目录；v-push 在容器内按清单打包并写回宿主机。
+      # SELinux Enforcing 主机（如 CentOS/RHEL）若报 Permission denied，
+      # 在本行末尾追加 :z 重打标签（../:/project:z）
+      - ../:{{SYNC_WORKDIR}}
       # sshkey 鉴权时用宿主机 ~/.ssh（password 用户名+密码方式不读取其内容）
       - ${HOME}/.ssh:{{SYNC_HOME}}/.ssh:ro
     networks:
@@ -215,6 +218,8 @@ _NPM_PHONY = "npm-install npm-version "
 # 联网重装——本地二进制直调可保证完全离线。
 _VUE_MAKE_TARGETS = """\
 VUE_PORT ?= 5173
+# 单文件构建产物名（相对前端目录 web/）：make vue-inline INLINE_OUT=prompt-manager.html
+INLINE_OUT ?= single-file.html
 
 vue-init: check-dev ## 初始化 Vue 项目模板（从 dev 镜像 {{VUE_TEMPLATE_DIR}}，含 node_modules）
 \t$(COMPOSE) run --rm --no-deps --user "$(HOST_UID):$(HOST_GID)" -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" dev bash -c 'set -e; \\
@@ -234,6 +239,9 @@ vue-check: check-dev ## Vue 项目检查（vp check：格式化 + lint + 类型�
 vue-build: check-dev ## 构建 Vue 生产静态产物到 {{VUE_DIR}}/dist（nginx 托管）
 \t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp build'
 
+vue-inline: check-dev ## 构建单文件 HTML（JS/CSS/图标全部内联，无 CDN/网络依赖，双击即用；INLINE_OUT=xxx.html 指定产物名）
+	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c 'set -e; INLINE=1 ./node_modules/.bin/vp build; cp dist-inline/index.html "$(INLINE_OUT)"; echo "    单文件产物: {{VUE_DIR}}/$(INLINE_OUT)（资源全部内联，双击即用）"'
+
 vue-test: check-dev ## 运行 Vue 单元测试（Vite+ vp test / Vitest）
 \t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{VUE_DIR}}:/vue-target" -w /vue-target dev bash -c './node_modules/.bin/vp test --run --passWithNoTests'
 
@@ -242,7 +250,7 @@ vue-e2e: check-dev ## 运行 Playwright E2E（chromium 已内置 /opt/ms-playwri
 
 """
 
-_VUE_PHONY = "vue-init vue-dev vue-check vue-build vue-test vue-e2e "
+_VUE_PHONY = "vue-init vue-dev vue-check vue-build vue-inline vue-test vue-e2e "
 
 # React 前端技术栈（enable_fe_framework=react）：make 目标。与 Vue 目标同构，
 # 模板固定在镜像内 REACT_TEMPLATE_DIR（含 node_modules），make react-init 离线
@@ -250,6 +258,8 @@ _VUE_PHONY = "vue-init vue-dev vue-check vue-build vue-test vue-e2e "
 # 下 pnpm 触发联网重装。
 _REACT_MAKE_TARGETS = """\
 REACT_PORT ?= 5173
+# 单文件构建产物名（相对前端目录 web/）：make react-inline INLINE_OUT=prompt-manager.html
+INLINE_OUT ?= single-file.html
 
 react-init: check-dev ## 初始化 React 项目模板（从 dev 镜像 {{FE_TEMPLATE_DIR}}，含 node_modules）
 \t$(COMPOSE) run --rm --no-deps --user "$(HOST_UID):$(HOST_GID)" -v "$(CURDIR)/{{FE_DIR}}:/react-target" dev bash -c 'set -e; \\
@@ -269,6 +279,9 @@ react-check: check-dev ## React 项目检查（vp check：格式化 + lint + 类
 react-build: check-dev ## 构建 React 生产静态产物到 {{FE_DIR}}/dist（nginx 托管）
 \t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:/react-target" -w /react-target dev bash -c './node_modules/.bin/vp build'
 
+react-inline: check-dev ## 构建单文件 HTML（JS/CSS/图标全部内联，无 CDN/网络依赖，双击即用；INLINE_OUT=xxx.html 指定产物名）
+	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:/react-target" -w /react-target dev bash -c 'set -e; INLINE=1 ./node_modules/.bin/vp build; cp dist-inline/index.html "$(INLINE_OUT)"; echo "    单文件产物: {{FE_DIR}}/$(INLINE_OUT)（资源全部内联，双击即用）"'
+
 react-test: check-dev ## 运行 React 单元测试（Vite+ vp test / Vitest）
 \t$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/{{FE_DIR}}:/react-target" -w /react-target dev bash -c './node_modules/.bin/vp test --run --passWithNoTests'
 
@@ -277,7 +290,8 @@ react-e2e: check-dev ## 运行 Playwright E2E（chromium 已内置 /opt/ms-playw
 
 """
 
-_REACT_PHONY = "react-init react-dev react-check react-build react-test react-e2e "
+_REACT_PHONY = ("react-init react-dev react-check react-build react-inline "
+                "react-test react-e2e ")
 
 # Dockerfile.addon 中基于现有镜像的阶段（离线补装 Python 包，配合 build.sh）。
 # requirements.txt 只在含有真实包名（非选项/注释/空行）时才按清单安装，
@@ -434,11 +448,11 @@ def _base_mapping(p):
         "SYNC_BASE_IMAGE": SYNC_BASE_IMAGE,
         "SYNC_WORKDIR": SYNC_CONTAINER_WORKDIR,
         "SYNC_HOME": SYNC_CONTAINER_HOME,
-        # SELinux Enforcing 主机：项目根读写挂载同样追加 :z（与 app 一致）
-        "SELINUX_SUFFIX": ":z" if p.selinux_relabel else "",
         # 用户包 + 预装组件（playwright / oracledb）的合并清单
         "PIP_PACKAGES_LINES": "\n".join(p.preinstall_pip_packages),
         "DEV_PIP_TOOLS": " ".join(p.dev_pip_tools),
+        # ---- Golang（target_codec 决定版本；golang_mods 构建期预下载模块缓存） ----
+        "GOLANG_MODS_BLOCK": _golang_mods_block(p),
         # ---- 基础镜像与 Golang 工具链（target_codec 决定） ----
         "BASE_IMAGE": _base_image(p),
         "GO_STAGE": _go_stage(p),
@@ -500,10 +514,13 @@ def _base_mapping(p):
 
 def _base_image(p):
     """基础镜像：预装 Python 时用 python:slim-bookworm，纯 Golang 时用
-    golang:slim-bookworm（python+go 组合在 python 基础上 COPY golang 工具链）。"""
+    golang:<版本>-slim-bookworm（python+go 组合在 python 基础上 COPY golang
+    工具链）；none / node（无 Python/Go）用 debian:slim-bookworm。"""
     if p.python_enabled:
         return f"python:{PYTHON_VERSION}-slim-bookworm"
-    return f"golang:{GO_VERSION}-slim-bookworm"
+    if p.go_enabled:
+        return f"golang:{p.go_version}-slim-bookworm"
+    return "debian:bookworm-slim"
 
 
 def _go_stage(p):
@@ -512,7 +529,7 @@ def _go_stage(p):
         return ""
     return (
         f"# ---- Golang 构建阶段：仅用于复制 go 工具链，不进入最终镜像 ----\n"
-        f"FROM --platform={p.docker_platform} golang:{GO_VERSION}-slim-bookworm AS golang\n"
+        f"FROM --platform={p.docker_platform} golang:{p.go_version}-slim-bookworm AS golang\n"
         "\n"
     )
 
@@ -523,10 +540,33 @@ def _go_block(p):
     if not (p.python_enabled and p.go_enabled):
         return ""
     return (
-        f"\n# ---- Golang {GO_VERSION} 工具链（python+go 组合：从官方 golang 镜像复制） ----\n"
+        f"\n# ---- Golang {p.go_version} 工具链（python+go 组合：从官方 golang 镜像复制） ----\n"
         "COPY --from=golang /usr/local/go /usr/local/go\n"
         "ENV PATH=/usr/local/go/bin:/go/bin:${PATH} \\\n"
         "    GOPATH=/go\n"
+    )
+
+
+def _golang_mods_block(p):
+    """构建期预下载 Go modules 到镜像的模块缓存（/go/pkg/mod）。
+
+    golang_mods 与 pip_packages 同构：多个模块用 $ 分隔，可带 @版本/分支。
+    在临时模块里 go get + go mod download，把依赖写入 GOMODCACHE（GOPATH=/go
+    即 /go/pkg/mod）；容器内 go build / go run 命中缓存，无需联网。
+    """
+    mods = p.golang_mod_list
+    if not mods:
+        return ""
+    return (
+        "\n# ---- 预下载 Go modules（构建期联网，运行期离线可用）----\n"
+        "# 在临时模块中 go get + go mod download，模块缓存写入 /go/pkg/mod\n"
+        "# （GOMODCACHE）；容器内 go build / go run 可直接命中缓存。\n"
+        "RUN mkdir -p /tmp/gomod-preload && cd /tmp/gomod-preload \\\n"
+        "    && go mod init devcontainer.local/preload \\\n"
+        f"    && go get {' '.join(mods)} \\\n"
+        "    && go mod download all \\\n"
+        "    && chmod -R a+rX /go/pkg/mod \\\n"
+        "    && cd / && rm -rf /tmp/gomod-preload\n"
     )
 
 
@@ -995,25 +1035,25 @@ def _app_start_block(p):
 def _app_options_block(p):
     """app 服务的端口发布、env_file 与预设环境变量。
 
-    端口发布规则：
-    - nginx_service 模式：app 只对容器网络 expose 容器端口（由 nginx 反代，
+    端口固定为 3000（app_port 已不再作为 workflow 参数）：
+    - nginx_service 模式：app 只对容器网络 expose 3000（由 nginx 反代，
       宿主机经 nginx 8080 访问）；
-    - nginx_binary 模式：对外端口复用 app_port 的宿主机端口，发布到容器 80
-      （容器内 nginx 监听 80，反代到应用容器端口）；
-    - 未启用 nginx：常规 host:container 端口映射。
+    - nginx_binary 模式：宿主机 3000 发布到容器 80
+      （容器内 nginx 监听 80，反代到应用容器端口 3000）；
+    - 未启用 nginx：3000:3000 常规端口映射。
+    需要改端口时直接编辑 docker/docker-compose.yml 的 ports 行。
     """
+    container_port = p.app_port_parts[1]
     lines = []
-    if p.has_app_port:
-        host_port, container_port = p.app_port_parts
-        if p.nginx_service_mode:
-            lines.append("    expose:\n")
-            lines.append(f"      - \"{container_port}\"\n")
-        elif p.nginx_binary_mode:
-            lines.append("    ports:\n")
-            lines.append(f"      - \"{host_port}:80\"\n")
-        else:
-            lines.append("    ports:\n")
-            lines.append(f"      - \"{host_port}:{container_port}\"\n")
+    if p.nginx_service_mode:
+        lines.append("    expose:\n")
+        lines.append(f"      - \"{container_port}\"\n")
+    elif p.nginx_binary_mode:
+        lines.append("    ports:\n")
+        lines.append("      - \"3000:80\"\n")
+    else:
+        lines.append("    ports:\n")
+        lines.append("      - \"3000:3000\"\n")
     if p.env_file_list:
         lines.append("    env_file:\n")
         # env 文件相对应用根目录（docker-compose.yml 由 install.sh 复制到
@@ -1131,9 +1171,8 @@ def render_nginx_conf(p):
     """
     lines = []
     if p.is_febe_separation:
-        if p.has_app_port:
-            lines.append(_nginx_proxy_location(p).replace("location / {",
-                                                          "location /api/ {", 1))
+        lines.append(_nginx_proxy_location(p).replace("location / {",
+                                                      "location /api/ {", 1))
         lines.append("""\
     # 前端静态产物（web/dist 打包结果；目录不存在时先在前端项目内执行构建）
     location / {
@@ -1142,10 +1181,8 @@ def render_nginx_conf(p):
         try_files $uri $uri/ /index.html;
     }
 """)
-    elif p.has_app_port:
-        lines.append(_nginx_proxy_location(p))
     else:
-        lines.append("    # 未指定 app_port：请自行补充反代/静态规则\n")
+        lines.append(_nginx_proxy_location(p))
     return _sub(_load("nginx.conf.tmpl"), {
         "NGINX_MODE": p.nginx_mode,
         "SOURCE_LAYOUT": p.source_layout,
@@ -1221,6 +1258,7 @@ def _fe_gitignore_block(p):
         f"{d}/node_modules/\n"
         f"{d}/.pnpm-store/\n"
         f"{d}/dist/\n"
+        f"{d}/dist-inline/\n"
         f"{d}/.vite/\n"
         f"{d}/coverage/\n"
         f"{d}/stats.html\n"
@@ -1245,6 +1283,7 @@ def _fe_dockerignore_block(p):
         f"{d}/node_modules/\n"
         f"{d}/.pnpm-store/\n"
         f"{d}/dist/\n"
+        f"{d}/dist-inline/\n"
         f"{d}/.vite/\n"
         f"{d}/coverage/\n"
         f"{d}/stats.html\n"
@@ -1351,7 +1390,10 @@ def _fe_agents_note(p):
         f"- **{name} 前端技术栈**（`enable_fe_framework={p.fe_framework}`，仅 dev 镜像）：首次执行 "
         f"`make {prefix}-init` 初始化模板到 `{p.fe_dir}/`（含 node_modules）；"
         f"`make {prefix}-dev` 启动开发服务器，`make {prefix}-check` / `make {prefix}-build` 做检查与"
-        f"生产构建（产物 `{p.fe_dir}/dist` 由 nginx 托管）。\n"
+        f"生产构建（产物 `{p.fe_dir}/dist` 由 nginx 托管）；`make {prefix}-inline` 用 "
+        f"vite-plugin-singlefile 把 JS/CSS/图标全部内联成一个 HTML（默认 "
+        f"`{p.fe_dir}/single-file.html`，`INLINE_OUT=prompt-manager.html` 可指定产物名，"
+        f"无 CDN/网络依赖、双击即用）。\n"
     )
 
 
@@ -1431,14 +1473,20 @@ def render_dockerfile_push(p):
 def render_docker_run_sh(p):
     """容器默认启动脚本（镜像 ENTRYPOINT）：cd /app 后运行预置入口。
 
-    - 预装 Python → python main.py（python3.13 + golang1.26 组合同为 python 优先）；
+    - 预装 Python → python main.py（python3.13 + golang 组合同为 python 优先）；
     - 纯 Golang → go run main.go；
+    - none / node（无 Python/Go 入口）→ 保持容器常驻（tail -f /dev/null）；
     - nginx_binary 模式：默认启动时先拉起容器内 nginx（APT 安装，反代/静态托管）。
     带参数调用时透传执行（`docker compose run --rm app <命令>` 仍可用）。
     SRC Bundle 随包分发，install.sh 安装到项目根，compose 只读挂载覆盖镜像内
     副本，改 docker/docker-run.sh 即可调整启动方式，无需重建镜像。
     """
-    default_cmd = "python main.py" if p.python_enabled else "go run main.go"
+    if p.python_enabled:
+        default_cmd = "python main.py"
+    elif p.go_enabled:
+        default_cmd = "go run main.go"
+    else:
+        default_cmd = "tail -f /dev/null"
     return _sub(_load("docker-run.sh.tmpl"), {
         "DOCKER_RUN_DEFAULT_COMMAND": default_cmd,
         "TARGET_CODEC": p.target_codec,
@@ -1452,7 +1500,7 @@ def _nginx_start_block(p):
         return ""
     return (
         "# nginx（binary 模式，APT 安装进镜像）：默认启动时拉起，反代/静态托管\n"
-        "# 容器内监听 80（compose 已把 app_port 的宿主机端口发布到容器 80）。\n"
+        "# 容器内监听 80（compose 已把宿主机 3000 发布到容器 80）。\n"
         "# 守护进程方式运行，应用进程仍是容器主进程；不要 nginx 时删掉本段即可\n"
         "if command -v nginx >/dev/null 2>&1; then\n"
         "    nginx\n"
@@ -1502,7 +1550,8 @@ note "1. 在内网用 Npm Download Action 下载依赖，得到 npm_packages 产
 note "2. 解压产物后把 packages/ 内容放到 {target}（也可 export NPM_PACKAGES_DIR=/your/packages）"
 note "   目录不存在时先执行: bash docker/init-deps.sh"
 note "3. bash docker/build.sh 一键离线加载，或 make npm-install    # 用 {NPM_PACKAGES_CONTAINER_DIR} 里的离线 tarball 把依赖装到 /app"
-note "4. make shell 后运行 npm run dev -- --host 0.0.0.0（vite 默认 5173，webpack 默认 8080；按需设置 app_port）"
+note "4. make shell 后运行 npm run dev -- --host 0.0.0.0（vite 默认 5173，webpack 默认 8080）；"
+note "   端口默认 3000:3000（compose），需要换端口请编辑 docker/docker-compose.yml 的 ports 行"
 '''
 
 
@@ -1579,8 +1628,10 @@ note "前端依赖已预装在 dev 镜像的 {template_dir}（含 node_modules�
 note "1. 初始化前端工程: make {prefix}-init   # 复制模板到 {p.fe_dir}/（已存在 package.json 时跳过）"
 note "2. 开发调试: make {prefix}-dev        # vp dev --host 0.0.0.0，宿主机 5173"
 note "3. 检查/构建: make {prefix}-check / make {prefix}-build（产物 {p.fe_dir}/dist，nginx 托管）"
-note "4. 测试: make {prefix}-test / make {prefix}-e2e（Vitest / Playwright）"
-note "5. Vite+ 统一提供 dev/build/lint/fmt/test/check/run（vp），无需 ESLint/Prettier"
+note "4. 单文件发布: make {prefix}-inline INLINE_OUT=prompt-manager.html"
+note "   （vite-plugin-singlefile 把 JS/CSS/图标全部内联成单个 HTML，无 CDN/网络依赖，双击即用）"
+note "5. 测试: make {prefix}-test / make {prefix}-e2e（Vitest / Playwright）"
+note "6. Vite+ 统一提供 dev/build/lint/fmt/test/check/run（vp），无需 ESLint/Prettier"
 '''
 
 
@@ -1625,6 +1676,8 @@ make {prefix}-init     # 复制模板（含 node_modules）到 {p.fe_dir}/，已
 make {prefix}-dev      # vp dev --host 0.0.0.0（宿主机 5173）
 make {prefix}-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make {prefix}-check FIX=1 自动修复）
 make {prefix}-build    # vp build，静态产物输出到 {p.fe_dir}/dist
+make {prefix}-inline   # 单文件构建：JS/CSS/图标全部内联为 {p.fe_dir}/single-file.html
+                       # （INLINE_OUT=prompt-manager.html 可指定产物名；无 CDN/网络依赖，双击即用）
 make {prefix}-test     # vp test（Vitest）
 make {prefix}-e2e      # Playwright E2E（chromium 已内置）
 ```
@@ -1647,6 +1700,8 @@ def _fe_readme_quickstart(p):
         f"{p.fe_dir}/，已存在 package.json 时跳过\n"
         f"make {prefix}-dev      # 启动开发服务器（宿主机 5173）\n"
         f"make {prefix}-build    # 生产构建，产物 {p.fe_dir}/dist（nginx 托管）\n"
+        f"make {prefix}-inline   # 单文件构建：资源全部内联为一个 HTML（双击即用，"
+        f"INLINE_OUT=prompt-manager.html 可指定产物名）\n"
         f"make {prefix}-check    # vp check（格式化 + lint + 类型检查；新代码首次报格式问题时用 make {prefix}-check FIX=1）\n"
         f"make {prefix}-test     # Vitest 单元测试\n"
         f"make {prefix}-e2e      # Playwright E2E（chromium 已内置）\n"
@@ -1665,7 +1720,10 @@ def _fe_readme_notes(p):
         f"`make {prefix}-dev` 启动开发服务器（宿主机 5173）、`make {prefix}-check` 做格式化/"
         "lint/类型检查（vp check 含格式化门禁，新代码首次报格式问题时执行"
         f" `make {prefix}-check FIX=1` 自动修复）、`make {prefix}-build` 生产构建（产物 "
-        f"`{p.fe_dir}/dist`，nginx 托管）、`make {prefix}-test` 跑 Vitest、"
+        f"`{p.fe_dir}/dist`，nginx 托管）、`make {prefix}-inline` 单文件构建（"
+        f"vite-plugin-singlefile 把 JS/CSS/图标全部内联成一个 HTML，默认 "
+        f"`{p.fe_dir}/single-file.html`，`INLINE_OUT=prompt-manager.html` 可指定产物名，"
+        f"无 CDN/网络依赖、双击即用）、`make {prefix}-test` 跑 Vitest、"
         f"`make {prefix}-e2e` 跑 Playwright E2E（chromium 已内置）。详见下文"
         f"「{name} 前端技术栈」。\n"
     )
@@ -1704,6 +1762,7 @@ def _fe_html_section(p):
 make {prefix}-dev     # vp dev --host 0.0.0.0（宿主机 5173）
 make {prefix}-check   # vp check（格式化 + lint + 类型检查）
 make {prefix}-build   # vp build（产物 {p.fe_dir}/dist，nginx 托管）
+make {prefix}-inline  # 单文件构建（JS/CSS/图标全部内联为一个 HTML，双击即用）
 make {prefix}-test    # vp test（Vitest）
 make {prefix}-e2e     # Playwright E2E（chromium 已内置）</code></pre>
       </div>
@@ -1878,8 +1937,10 @@ def _npm_html_section(p):
           <div>
             <h3>启动前端开发服务器</h3>
             <p>推荐把项目根 <code>docker-run.sh</code> 的默认命令改为
-            <code>npm run dev -- --host 0.0.0.0</code>、<code>app_port</code> 设为前端端口映射
-            （vite 5173 / webpack 8080），<code>make up</code> 即带宿主机端口映射并支持热更新。</p>
+            <code>npm run dev -- --host 0.0.0.0</code>，并把 <code>docker/docker-compose.yml</code>
+            中 app 服务的 <code>ports</code> 行改为前端端口映射
+            （vite <code>5173:5173</code> / webpack <code>8080:8080</code>；默认 <code>3000:3000</code>），
+            <code>make up</code> 即带宿主机端口映射并支持热更新。</p>
           </div>
         </div>
         <div class="codeblock">
@@ -2095,7 +2156,8 @@ def _npm_readme_section(p):
    等价于容器内 `npm install --offline {NPM_PACKAGES_CONTAINER_DIR}/*.tgz`。
 3. 开发调试（二选一）：
    - 推荐：把 `docker/docker-run.sh` 的默认命令改为 `npm run dev -- --host 0.0.0.0`，
-     `app_port` 设为前端端口映射（vite `5173:5173` / webpack `8080:8080`），`make up` 即带
+     并把 `docker/docker-compose.yml` 中 app 服务的 `ports` 行改为前端端口映射
+     （vite `5173:5173` / webpack `8080:8080`；默认 `3000:3000`），`make up` 即带
      宿主机端口映射；源码经 `/app` 挂载，支持热更新；
    - 临时：`docker compose run --rm -p 5173:5173 dev npm run dev -- --host 0.0.0.0`
      （`make shell` 进入容器手动启动时需要自行发布端口）。
@@ -2306,7 +2368,9 @@ def render_src_readme(p):
         fe_summary = (
             f"{_fe_stack_name(p)}（仅 dev 镜像，含 node_modules；"
             f"`make {p.fe_make_prefix}-init` 初始化到 `{p.fe_dir}/`，"
-            f"`make {p.fe_make_prefix}-build` 产物 `{p.fe_dir}/dist` 由 nginx 托管）"
+            f"`make {p.fe_make_prefix}-build` 产物 `{p.fe_dir}/dist` 由 nginx 托管，"
+            f"`make {p.fe_make_prefix}-inline` 生成单文件 HTML（JS/CSS/图标全部内联，"
+            f"无 CDN/网络依赖、双击即用））"
         )
     else:
         fe_summary = "未启用"
