@@ -82,6 +82,12 @@ def build_markdown(p, results):
     out.append(f"| 镜像 TAG | `{p.tag}` ({p.image_tag}) |")
     out.append(f"| 目标平台 | `{p.docker_platform}` |")
     out.append(f"| 预装语言环境 (target_codec) | `{p.target_codec}` |")
+    if p.golang_mod_list:
+        out.append(
+            "| 预下载 Go modules | "
+            + ", ".join(f"`{x}`" for x in p.golang_mod_list)
+            + "（构建期 `go mod download` 到 `/go/pkg/mod`，运行期离线可用） |"
+        )
     out.append(f"| glibc (wheel 标签) | `{p.glibc_version}` → `{p.pip_platform_tag}` |")
     out.append(f"| pip 镜像源 | `{p.pip_mirror}` ({p.mirror_url}) |")
     out.append(f"| wheels 数量 | {wheels_count} |")
@@ -113,12 +119,14 @@ def build_markdown(p, results):
     if p.vue_enabled:
         out.append(
             f"| Vue 前端技术栈 | {VUE_STACK_NAME}（仅 dev 镜像，含 node_modules；"
-            f"模板 `{VUE_TEMPLATE_DIR}`，`make vue-init` 初始化到 `{p.vue_dir}/`） |"
+            f"模板 `{VUE_TEMPLATE_DIR}`，`make vue-init` 初始化到 `{p.vue_dir}/`；"
+            f"`make vue-inline` 单文件构建） |"
         )
     elif p.react_enabled:
         out.append(
             f"| React 前端技术栈 | {REACT_STACK_NAME}（仅 dev 镜像，含 node_modules；"
-            f"模板 `{REACT_TEMPLATE_DIR}`，`make react-init` 初始化到 `{p.react_dir}/`） |"
+            f"模板 `{REACT_TEMPLATE_DIR}`，`make react-init` 初始化到 `{p.react_dir}/`；"
+            f"`make react-inline` 单文件构建） |"
         )
     if p.enable_sync_tool:
         out.append(
@@ -154,16 +162,15 @@ def build_markdown(p, results):
     else:
         image_mode = "仅 prod 镜像"
     out.append(f"| 镜像模式 | {image_mode} |")
-    out.append(f"| 应用端口 (host:container) | {('`' + p.app_port + '`') if p.has_app_port else '(未指定)'} |")
+    out.append(f"| 应用端口 (host:container) | `3000:3000`（内置固定；改端口请编辑 docker/docker-compose.yml） |")
     if p.nginx_service_mode:
         nginx_mode = "独立 nginx 服务（宿主机 8080 → 容器 80，反代/托管 web 静态产物）"
     elif p.nginx_binary_mode:
-        nginx_mode = "nginx 装进镜像（APT，docker-run.sh 启动时拉起，外部端口复用 app_port）"
+        nginx_mode = "nginx 装进镜像（APT，docker-run.sh 启动时拉起，宿主机 3000 → 容器 80）"
     else:
         nginx_mode = "未启用"
     out.append(f"| nginx 托管 (nginx_mode) | {nginx_mode} |")
     out.append(f"| env_file | {', '.join(p.env_file_list) if p.env_file_list else '(无)'} |")
-    out.append(f"| SELinux 重打标签 (:z) | {_yes_no(p.selinux_relabel)} |")
     out.append("| 时区（内置启用） | `TZ=Asia/Shanghai`（镜像内）+ `/etc/localtime` / `/etc/timezone` 只读挂载 |")
     out.append("")
 
@@ -318,7 +325,7 @@ def build_markdown(p, results):
     out.append(f"3. 离线自检（回到**项目根目录**执行，确认镜像已导入、架构匹配；"
                "启动命令由镜像 ENTRYPOINT 的 docker-run.sh 承载（compose 以"
                " /bin/sh 解释执行），默认 cd /app 后"
-               f"运行 {'python main.py' if p.python_enabled else 'go run main.go'}）:")
+               f"运行 {('python main.py' if p.python_enabled else ('go run main.go' if p.go_enabled else 'tail -f /dev/null（保持常驻）'))}）:")
     out.append("")
     out.append("```bash")
     out.append("cd /path/to/your-project")
@@ -374,8 +381,8 @@ def build_markdown(p, results):
         out.append("")
     elif p.nginx_binary_mode:
         out.append("nginx 已启用（装进镜像）: 镜像内已 APT 安装 nginx，"
-                   "`make up` 时由 docker-run.sh 拉起；宿主机访问 app_port 映射的"
-                   "宿主机端口（容器内 nginx 监听 80）。配置模板在项目根 "
+                   "`make up` 时由 docker-run.sh 拉起；宿主机访问 `3000` 端口"
+                   "（容器内 nginx 监听 80）。配置模板在项目根 "
                    "`nginx/default.conf`。")
         out.append("")
     if p.oracle_full:
@@ -433,7 +440,7 @@ def build_markdown(p, results):
         out.append("# 2. 离线安装依赖到 /app")
         out.append("make npm-install")
         out.append("# 3. 启动前端开发服务器：把 docker/docker-run.sh 的默认命令改为 npm run dev -- --host 0.0.0.0、")
-        out.append("#    app_port 设为 5173:5173（vite）/ 8080:8080（webpack）后 make up；临时调试可用：")
+        out.append("#    并把 docker/docker-compose.yml 的 ports 行改为 5173:5173（vite）/ 8080:8080（webpack）后 make up；临时调试可用：")
         out.append("#    docker compose run --rm -p 5173:5173 dev npm run dev -- --host 0.0.0.0")
         out.append("```")
         out.append("")

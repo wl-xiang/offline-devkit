@@ -62,6 +62,7 @@
     "stylelint-config-standard": "latest",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.9.0",
-    "vite-plus": "latest"
+    "vite-plus": "latest",
+    "vite-plugin-singlefile": "latest"
   }
 }

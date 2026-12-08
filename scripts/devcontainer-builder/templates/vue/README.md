@@ -9,6 +9,8 @@
 ```bash
 make vue-dev         # vp dev（Vite 开发服务器，0.0.0.0:5173）
 make vue-build       # vp build（产物 dist/，由 nginx 托管）
+make vue-inline      # 单文件构建：JS/CSS/图标全部内联为一个 HTML（双击即用）
+                     # INLINE_OUT=prompt-manager.html 可指定产物名
 make vue-check       # 格式化 + lint + 类型检查
 make vue-test        # Vitest 单元测试
 make vue-e2e         # Playwright E2E

@@ -38,6 +38,9 @@ services:
     pull_policy: never
     user: "${HOST_UID:-0}:${HOST_GID:-0}"
 {{APP_START_BLOCK}}    volumes:
+      # 应用源码挂载（宿主机应用目录 → 容器 /app）。
+      # SELinux Enforcing 主机（CentOS/RHEL 等）若容器内报 Permission denied，
+      # 在本行末尾追加 :z 重打标签即可，例如 ../app/:/app:z（或 ../api/:/app:z）
       - {{APP_VOLUME}}
       - {{DOCKER_RUN_MOUNT}}
 {{EXTRA_VOLUMES}}    networks:

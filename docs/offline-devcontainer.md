@@ -75,32 +75,31 @@ make up (docker-run.sh 预置入口)
 | 参数 | 类型 | 取值 / 格式 | 默认值 | 说明 |
 |------|------|------------|--------|------|
 | `platform` | choice | `linux-amd64` / `linux-arm64` | `linux-amd64` | 目标平台（需与内网机器 CPU 架构一致） |
-| `target_codec` | choice | `python3.13` / `python3.13 + node24(npm+pnpm+npx)` / `golang1.26` / `golang1.26 + node24(npm+pnpm+npx)` / `python3.13 + golang1.26` / `python3.13 + golang1.26 + node24(npm+pnpm+npx)` | `python3.13` | 预装语言环境：Python 固定 3.13、Go 固定 1.26、Node 固定 24，`node24` = npm + 全局 pnpm + npx；纯 golang 变体无 Python/pip（基础镜像 `golang:1.26-slim-bookworm`），python+go 组合在 `python:3.13-slim-bookworm` 基础上复制 Go 工具链 |
+| `target_codec` | choice | `python3.13` / `python3.13 + node24(npm+pnpm+npx)` / `golang1.26` / `golang1.26 + node24(npm+pnpm+npx)` / `python3.13 + golang1.26` / `python3.13 + golang1.26 + node24(npm+pnpm+npx)` / `none` / `node` / `golang1.20` / `python3.13 + golang1.20` | `python3.13` | 预装语言环境：Python 固定 3.13、Node 固定 24，`node24` = npm + 全局 pnpm + npx；Go 由选项决定版本（golang1.26 系列用 1.26、golang1.20 系列用 1.20）。`none` = 不预装语言运行时（debian slim），`node` = 仅 Node.js 24；纯 golang 变体无 Python/pip（基础镜像 `golang:<版本>-slim-bookworm`），python+go 组合在 `python:3.13-slim-bookworm` 基础上复制 Go 工具链 |
 | `source_layout` | choice | `single` / `api_web` | `single` | 源码布局：`single` = 单体服务，应用源码只在 `app/`（compose 默认挂载 `./app/` → `/app`）；`api_web` = 前后端分离，后端在 `api/`（挂载 `/app`），前端在 `web/`（构建产物输出到 `web/dist/`，nginx_mode 启用时由 nginx 托管）。`api_web` 时 install.sh 额外创建 `web/` 并放置占位 `index.html`（预装 Node 时含 `package.json`）。`enable_fe_framework=vue/react` 时本参数联动为前后端分离（前端代码固定放 `web/`） |
 | `pip_packages` | string | 用 `$` 分隔，如 `numpy$pandas$requests` | 空 | 附加 pip 包（空 = 无附加依赖；需要 target_codec 预装 Python） |
+| `golang_mods` | string | 用 `$` 分隔，如 `github.com/gin-gonic/gin@v1.10.0$golang.org/x/text@latest` | 空 | 构建期预下载 Go 模块：在临时模块中执行 `go get` + `go mod download`，模块缓存写入镜像 `/go/pkg/mod`（GOMODCACHE），容器内 `go build` / `go run` 可直接离线命中（需要 target_codec 预装 Golang） |
 | `apt_packages` | string | 空格分隔，如 `git vim curl` | 空 | 镜像内安装的 APT 工具 |
 | `custom_install_cmd` | string | shell 命令 | 空 | 个性化安装命令，在镜像内 `RUN` 执行 |
 | `enable_playwright` | boolean | — | `false` | 预装 Playwright（pip 包 + chromium 浏览器，有头/无头共用同一浏览器；浏览器固定在 `/opt/ms-playwright`，CLI 全局安装，容器内任意用户可用）。需要 target_codec 预装 Python。与 `enable_fe_framework=vue/react` 同开时：JS 版 `@playwright/test` 按 pip 版同一版本号安装并共用同一份 chromium（不重复下载），pip 版 CLI 改名 `playwright-py`，`playwright` 命令归 JS 版 |
 | `enable_oracle_instantclient` | choice | `none` / `runtime_deps_only` / `full` | `none` | Oracle Instant Client 19 安装模式：`none` 不安装；`runtime_deps_only` 只装运行依赖（`libaio1`/`libnsl2`）+ `oracledb==2.5.1` + 环境变量，客户端本体由 compose 从宿主机只读挂载到 `/opt/oracle/instantclient19`（多容器共用）；`full` 完整安装，构建期从 Oracle 官方直链下载 Basic 包解压进镜像（客户端随镜像分发，无需挂载）。需要 target_codec 预装 Python |
 | `preset_envs` | string | 用单个 `》` 分隔，如 `DB_HOST=10.0.0.1》DB_PORT=1521` | 空 | 预设环境变量，注入 app 与 dev 服务（同名值覆盖 Oracle 默认变量；值按字面量处理，`$` 无需转义） |
-| `npm_packages` | string | 用 `$` 分隔，如 `vite$webpack$webpack-cli$vue$react` | 空 | 构建期全局安装的 npm 包（需要 target_codec 含 node24；构建机联网安装，内网容器可直接使用） |
-| `npm_packages_dir` | string | 相对/绝对路径 | `deps/packages` | **Npm Download 产物所在目录**：把该工作流产出的 `packages/` 内容（`*.tgz` + `package.json`）放这里，compose 会把它只读挂载到容器 `/opt/npm-packages`，供 `make npm-install` 或 `bash build.sh` 一键离线安装前端依赖。相对项目根或绝对路径（需 target_codec 含 node24） |
+| `npm_packages` | string | 用 `$` 分隔，如 `vite$webpack$webpack-cli$vue$react` | 空 | 构建期全局安装的 npm 包（需要 target_codec 含 Node.js：node24 / node；构建机联网安装，内网容器可直接使用）。Npm Download 产物默认从 `docker/deps/packages` 只读挂载到 `/opt/npm-packages`，运行时可用 `NPM_PACKAGES_DIR` 覆盖 |
 | `css_framework_install` | choice | `none` / `bootstrap_pack_in_artifact` / `bootstrap_install_via_npm` / `tailwind_pack_in_artifact` / `tailwind_install_via_npm` | `none` | 预装前端框架（版本固定拉最新版）：`bootstrap` / `tailwind` 各有 `*_pack_in_artifact`（构建期下载离线 tgz 随 Artifact 分发，install.sh 解压到 `<项目根>/src/vendor/`）与 `*_install_via_npm`（镜像内 npm 全局安装）两种方式，详见「前端框架预装」；`*_install_via_npm` 需要 target_codec 含 node24 |
 | `enable_fe_framework` | choice | `none` / `vue` / `react` | `none` | 前端完整技术栈：`vue` 时**自动启用 Node.js 24**（npm+pnpm+npx），并只在 **dev 镜像**预装 Vue 3 + TypeScript + Vite Plus 完整技术栈（Element Plus / Pinia / Vue Router / VueUse / Tailwind v4 / Reka UI + shadcn-vue / TipTap / Playwright 等，含 `node_modules`）；`react` 则为 React 19 + TypeScript + Vite Plus 完整技术栈（shadcn/ui nova + Base UI / React Router 7 / Zustand / TanStack Query / Tailwind v4 / dnd-kit / TipTap / Playwright 等，含 `node_modules`）。两者都会 **`source_layout` 联动为 `febe_separation`**：前端模板由 `make vue-init` / `make react-init` 初始化到 `web/`（不在源码根目录或 `app/`），模板骨架随 `docker/vue-template/` / `docker/react-template/` 分发。prod 镜像只保留后端依赖，前端 `dist/` 由 nginx 托管；`image_mode=prod-only` 时自动补建 dev 镜像。`enable_playwright` 同开时 JS 版 `@playwright/test` 与 pip 版 playwright 版本对齐并共用 chromium（pip 版 CLI 改名 `playwright-py`） |
-| `nginx_mode` | choice | `none` / `nginx_binary` / `nginx_service` | `none` | nginx 托管：`none` 不启用；`nginx_binary` 把 nginx 经 APT 装进镜像（docker-run.sh 启动时拉起，对外端口复用 `app_port`，容器内监听 80）；`nginx_service` 启动独立 nginx compose 服务（`nginx:stable`，宿主机 8080 → 容器 80）。启用时项目根生成 `nginx/default.conf` 配置模板（`api_web` 布局默认 `/api/` 反代后端、`/` 托管 `web/dist` 静态产物）；web 一律打包静态文件托管到 nginx |
+| `nginx_mode` | choice | `none` / `nginx_binary` / `nginx_service` | `none` | nginx 托管：`none` 不启用；`nginx_binary` 把 nginx 经 APT 装进镜像（docker-run.sh 启动时拉起，宿主机 3000 → 容器 80）；`nginx_service` 启动独立 nginx compose 服务（`nginx:stable`，宿主机 8080 → 容器 80）。启用时项目根生成 `nginx/default.conf` 配置模板（`febe_separation` 布局默认 `/api/` 反代后端、`/` 托管 `web/dist` 静态产物）；web 一律打包静态文件托管到 nginx |
 | `enable_db` | choice | `none` / `postgres16` / `mysql8.4` / `mongo9` | `none` | 外挂数据库服务（nginx 由 `nginx_mode` 单独配置，不在本参数中）：任选一个 DB；含 DB 时 app 服务自动 `depends_on` 该 DB 并等待健康检查通过 |
 | `image_mode` | choice | `prod+dev` / `prod-only` / `dev-only` | `prod-only` | `prod+dev`：同时构建 prod 与 dev 镜像；`prod-only`：只构建 prod；`dev-only`：只构建 dev 镜像并用于部署（镜像归档只含该镜像） |
 | `image_prefix` | string | 小写字母/数字/`._-` | `mydevc1` | 镜像名前缀：prod 镜像为 `<prefix>:<tag>`，dev 镜像为 `<prefix>-dev:<tag>`；仅 dev 镜像模式只有 `<prefix>-dev:<tag>`。Artifact 名也使用该前缀（`<prefix>_devcontainer_<架构>_<时间戳>`，架构为 `amd64` / `arm64`） |
 | `image_tag` | choice | `latest` / `timestamp` | `latest` | 镜像 TAG：`latest`（每次构建覆盖同名镜像）或 `timestamp`（构建时间戳，UTC+8，如 `20260101-120000`） |
-| `app_source_dir` | string | 相对/绝对路径 | `.` | 挂载进容器 `/app` 的目录：`.` = 整个项目根目录；相对路径 = 项目根目录下的子目录（如 monorepo 中的应用子目录，可避免 ruff/pytest 扫到无关源码）；也支持绝对路径。项目根目录由 `install.sh` 安装时传入（不支持 `~`） |
-| `app_port` | string | `host:container` 或单个端口号 | `3000:3000` | 应用端口映射：写成 `3000:3000` 表示宿主机 3000 → 容器 3000；只写 `3000` 等价于 `3000:3000`；空 = 不映射。启用 nginx 时 app 仅容器网络暴露容器端口，由 nginx 反代 |
-| `env_file` | string | 逗号/空格分隔 | 空 | **注入 app 服务的环境变量文件**（等价 compose `env_file`）：文件中的变量会进入 app 容器，常用于放置数据库密码、密钥等不适合写进 `preset_envs` 的配置。相对项目根或绝对路径（如 `.env`） |
-| `selinux_relabel` | boolean | — | `false` | 给 `/app` 挂载追加 `:z` 重打标签（SELinux Enforcing 主机需要） |
+| `env_file` | string | 逗号/空格分隔 | 空 | **注入 app 服务的环境变量文件**（等价 compose `env_file`）：文件中的变量会进入 app 容器，常用于放置数据库密码、密钥等不适合写进 `preset_envs` 的配置。相对应用根（`${SRC_ROOT:-../app/}`）或绝对路径（如 `.env`） |
 | `enable_sync_tool` | boolean | — | `false` | 安装**代码同步工具（v-push）运行环境**：构建最小 `python:3.11-slim` + paramiko 镜像，固定名为 `devcontainer-vpush:py311`（与 `image_prefix` / `image_tag` 无关，多套 devcontainer 共用；运行环境变更时才更新 tag），作为独立 compose 服务 `v-push`（profile=`v-push`，`restart: "no"`，项目根含 `scripts/` 挂载到 `/project`）。安装后 `make v-push` 在容器内一次性执行 `scripts/push-bundle.sh`（`--rm`），宿主机无需 Python/paramiko；未勾选时仍可用 `make push` 本地执行。install.sh 导入镜像归档时，若本机已存在该镜像，只跳过 `devcontainer-vpush:py311` 一个镜像（按 manifest.json 筛选条目重建归档，其余镜像照常导入） |
 
 > **固定值（不再作为输入暴露）**：`glibc_version=2.28`（manylinux 标签）、
 > `pip_mirror=Official (pypi.org)`、`npm_registry=Official (npmjs.org)`；
-> 语言版本由 `target_codec` 决定——Python `3.13`、Go `1.26`、Node.js `24`。
+> 语言版本由 `target_codec` 决定——Python `3.13`、Node.js `24`、Go `1.26` 或 `1.20`。
+> 应用端口固定 `3000:3000`（`nginx_binary` 模式为宿主机 3000 → 容器 80），
+> 需要改端口直接编辑生成的 `docker/docker-compose.yml`（`app_port` 已不再作为输入）。
 
 > **提示**：`pip_packages` 输入框无法换行，使用 `$` 分隔多个包，与
 > `pip_download.yml` 的约定一致。
@@ -111,13 +110,12 @@ make up (docker-run.sh 预置入口)
 
 - `platform` / `target_codec` / `source_layout` / `nginx_mode` / `enable_db` / `image_tag` / `enable_oracle_instantclient` / `css_framework_install` / `enable_fe_framework` 不在取值范围内
 - `pip_packages` / `enable_playwright` / `enable_oracle_instantclient` 需要 target_codec 预装 Python（python3.13 系列）
-- `npm_packages` / `css_framework_install=*_install_via_npm` 需要 target_codec 含 node24
+- `golang_mods` 需要 target_codec 预装 Golang（golang1.20 / golang1.26 系列）
+- `npm_packages` / `css_framework_install=*_install_via_npm` 需要 target_codec 含 Node.js（node24 / node）
 - `image_prefix` 含非法字符（仅允许小写字母/数字/`.`/`_`/`-`）
-- `app_port` 不是 1-65535 的端口号，或不是合法的 `host:container` 映射
-- `app_source_dir` / `env_file` 使用 `~`（不会展开，请写绝对路径或相对路径）
+- `env_file` 使用 `~`（不会展开，请写绝对路径或相对路径）
 - `preset_envs` 不是 `KEY=VALUE` 形式、变量名非法或重复
 - npm 包名非法（仅 `name` / `@scope/name`，可带 `@版本`）
-- `npm_packages_dir` 含空白、`:`、`~` 等非法字符（仅允许字母/数字/`.`/`_`/`-`/`/`）
 
 ## 产物说明
 
@@ -149,7 +147,7 @@ GitHub 前端输入的原始参数值，顶层分四个 section：
   改动过的输入。该 section 同时以表格形式输出到运行页面的 **Summary**。
 
 值为前端提交的原始字符串（checkbox 解析为布尔，其余不做规范化，如
-`app_port` 只写 `3000` 时原样记录）。
+`target_codec` 组合值按原始文本记录）。
 该文件仅用于追溯本次构建的输入，
 `install.sh` 会把它安装到项目根目录。
 
@@ -214,7 +212,7 @@ src 包内**只有 `docker-compose.yml.tpl` 模板，不包含渲染后的
 两个环境变量由 docker compose 在运行时以 `:-` 默认值语法解析。compose 还把项目根的
 `docker-run.sh` 只读挂载到
 容器 `/usr/local/bin/docker-run.sh`（覆盖镜像内 ENTRYPOINT 副本）；target_codec
-含 node24 时模板还会内置
+含 Node.js（node24 / node）时模板还会内置
 `${NPM_PACKAGES_DIR:-./deps/packages}` 只读挂载；Oracle 为 `runtime_deps_only`
 模式时另有 `${ORACLE_CLIENT_DIR:-/opt/oracle/instantclient19}` 只读挂载。
 后两者都可在运行时用环境变量覆盖（`full` 模式客户端已打进镜像，不生成挂载）。
@@ -430,8 +428,8 @@ make up && make logs
 > `make up` 的运行行为。
 >
 > `make run` 中容器工作目录 `/app` **就是挂载的应用源码目录**（`single_app` 为
-> `app/`，`febe_separation` 为 `api/`；`app_source_dir` 指定子目录时以该子目录为
-> 准），因此脚本路径相对该目录写：宿主机 `app/test1.py` → `make run dev python
+> `app/`，`febe_separation` 为 `api/`；需要只挂子目录或外部源码时改 `docker/.env`
+> 的 `SRC_ROOT`），因此脚本路径相对该目录写：宿主机 `app/test1.py` → `make run dev python
 > test1.py`（只有 `app/app/` 这类嵌套子目录才需要额外前缀，例如
 > `make run dev python app/test1.py`）；命令带 `-` 开头的参数时用 `--` 分隔，例如
 > `make run dev -- python -V`。
@@ -466,10 +464,10 @@ install.sh 复制改名而来）包含
 | 运行测试 | `make test`（单个文件：`./dcrun.sh pytest -q tests/test_x.py`） |
 | 静态检查 / 编译检查 | `make lint` / `make compile` |
 | 启动应用 / 查看日志 | `make up` / `make logs` |
-| 前端离线依赖 | `make npm-install`（target_codec 含 node24 时） |
+| 前端离线依赖 | `make npm-install`（target_codec 含 Node.js 时） |
 
-- 容器把应用源码目录（`app/`；`febe_separation` 为 `api/`，`app_source_dir`
-  指定子目录时以该子目录为准）挂载为 `/app`，容器内修改会直接写回宿主机；
+- 容器把应用源码目录（`app/`；`febe_separation` 为 `api/`；只挂子目录或外部源码时
+  改 `docker/.env` 的 `SRC_ROOT`）挂载为 `/app`，容器内修改会直接写回宿主机；
   命令中的脚本路径相对该目录写（宿主机 `app/test1.py` → `python test1.py`）。
 - 首次使用先 `make check`；离线机器不要执行 `make build` / `docker compose build`。
 - 缺 Python 包时不要在宿主机 `pip install`，走「离线补装 Python 包」流程。
@@ -490,9 +488,8 @@ install.sh 复制改名而来）包含
     模板，`api_web` 布局另挂载 `web/dist` 到 `/usr/share/nginx/html`（静态托管），
     `/api/` 反代到 app 容器端口；app 仅对容器网络 expose 端口（nginx 反代）。
   - `nginx_binary`：nginx 经 APT 安装进镜像内，`make up` 时由 docker-run.sh
-    拉起；对外端口复用 `app_port`（宿主机端口发布到容器 80，容器内 nginx 反代
-    到应用端口）；`api_web` 布局把 `web/dist` 挂载进 app 容器
-    `/usr/share/nginx/html`。
+    拉起；对外固定宿主机 3000 → 容器 80（容器内 nginx 反代到应用端口）；`api_web`
+    布局把 `web/dist` 挂载进 app 容器 `/usr/share/nginx/html`。
   - 两种模式的配置模板都在项目根 `nginx/default.conf`，可直接修改（修改随
     manifest 的 `nginx/` 条目同步到部署服务器）。
 - **postgres**（`enable_db` 为 `postgres16`）：`postgres:16`，compose
@@ -572,7 +569,7 @@ install.sh 复制改名而来）包含
 
 ## 前端离线开发（Node.js / npm）
 
-`target_codec` 含 node24 时（如 `python3.13 + node24(npm+pnpm+npx)`），镜像内置
+`target_codec` 含 Node.js（node24 / node）时（如 `python3.13 + node24(npm+pnpm+npx)`），镜像内置
 Node.js 24 + npm + 全局 pnpm + npx（node24 = npm + pnpm + npx，从官方
 `node:24-bookworm-slim` 镜像复制，运行期无需联网），用于
 vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download** 工作流
@@ -580,7 +577,8 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
 
 1. 外网：运行 **Npm Download** 工作流，得到 `npm_packages` 产物（顶层
    `packages/`，含全部依赖的 `.tgz` 与离线安装清单）。
-2. 内网：把产物中的 `packages/` 内容放到构建参数 `npm_packages_dir` 指定的目录
+2. 内网：把产物中的 `packages/` 内容放到 `docker/deps/packages/`（或运行时
+   `NPM_PACKAGES_DIR` 指定的目录）
    （默认项目根目录 `deps/packages/`，install.sh 创建该目录与占位
    `packages.gitkeep.json`）。compose 以
    只读卷挂载到容器 `/opt/npm-packages`：
@@ -596,7 +594,8 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
    ```
 4. 开发调试（二选一）：
    - 推荐：把项目根 `docker-run.sh` 的默认命令改为 `npm run dev -- --host 0.0.0.0`，
-     `app_port` 设为前端端口映射（vite `5173:5173` / webpack `8080:8080`），
+     把 `docker/docker-compose.yml` 中 app 的 `ports` 行改为前端端口映射
+     （vite `5173:5173` / webpack `8080:8080`，默认 `3000:3000`），
      `make up` 即带宿主机端口映射；源码经 `/app` 挂载，支持热更新；
    - 临时：在项目根执行
      `docker compose run --rm -p 5173:5173 dev npm run dev -- --host 0.0.0.0`
@@ -624,7 +623,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
   `app/vendor/`），模板中直接引用其 `dist/` 下的 css/js
   静态资源即可。vendor 目录已存在时安装终止（避免覆盖）。
 - **`bootstrap_install_via_npm`**：构建期在镜像内
-  `npm install -g bootstrap@latest`（需要 target_codec 含 node24，缺失时构建前
+  `npm install -g bootstrap@latest`（需要 target_codec 含 Node.js：node24 / node，缺失时构建前
   校验报错）。容器内静态资源位于
   `/usr/local/lib/node_modules/bootstrap/dist/`，用 `npm ls -g bootstrap`
   查看版本。
@@ -646,7 +645,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
 
 - **`tailwind_install_via_npm`**：构建期在镜像内
   `npm install -g tailwindcss@latest @tailwindcss/cli@latest`（两者按同一版本号
-  发布；需要 target_codec 含 node24）。容器内
+  发布；需要 target_codec 含 Node.js：node24 / node）。容器内
   `tailwindcss --version` 查看版本，离线构建示例：
 
   ```bash
@@ -661,7 +660,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
 - **`none`（默认）**：不安装任何前端框架。
 - `*_pack_in_artifact` 模式 vendor 目录已存在时安装终止（避免覆盖）；升级版本
   重新构建即可（自动拉取最新版），替换 vendor 目录。
-- `*_install_via_npm` 模式需要 target_codec 含 node24（不再自动补装 Node.js 24
+- `*_install_via_npm` 模式需要 target_codec 含 Node.js（node24 / node；不再自动补装 Node.js 24
   + npm 镜像层，缺失时构建前校验报错）。
 
 ## Vue 前端技术栈（enable_fe_framework）
@@ -690,7 +689,12 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
   make vue-test     # vp test（Vitest）
   make vue-e2e      # Playwright E2E（chromium 已内置）
   make vue-build    # vp build，产物输出到 <前端目录>/dist
+  make vue-inline   # 单文件构建：JS/CSS/图标全部内联为一个 HTML（双击即用）
   ```
+- **单文件发布**：`make vue-inline` 使用 `vite-plugin-singlefile` 把构建产物
+  （JS / CSS / 图片 / 图标）全部内联成一个 HTML，默认输出
+  `web/single-file.html`；用 `INLINE_OUT=prompt-manager.html` 指定产物名。
+  产物无 CDN、无网络依赖，双击即可打开；日常开发仍是正常的多文件组件工程。
 - **技术栈**：Vue 3、TypeScript、Vue Router 4、Pinia + persistedstate、Axios、
   VueUse、Element Plus、Lucide（`lucide-vue-next`）、`motion-v`、Tailwind CSS v4、
   Reka UI + shadcn-vue、`vue-draggable-plus`、TipTap；工具链 Vite Plus
@@ -708,7 +712,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
   `.vscode/settings.json`（默认 formatter 为 Oxc）。
 - **环境变量**：仅 `VITE_` 前缀暴露给客户端（模板提供 `.env.example`）。
 - **忽略规则**：生成的根 `.gitignore` / `.dockerignore` 会按 `web/` 自动追加
-  `node_modules/`、`dist/`、`.vite/`、`coverage/`、`playwright-report/`、
+  `node_modules/`、`dist/`、`dist-inline/`、`.vite/`、`coverage/`、`playwright-report/`、
   `test-results/`、`*.tsbuildinfo` 与本地 `.env.local` 等；Vue 模板骨架放在
   `docker/vue-template/`（不占用源码根目录），该目录本身不整体忽略（随同步
   清单分发，供联网重建镜像 `COPY`），其中预装的 `node_modules/` 由通用规则排除。
@@ -736,7 +740,11 @@ Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装�
   make react-test     # vp test（Vitest）
   make react-e2e      # Playwright E2E（chromium 已内置）
   make react-build    # vp build，产物输出到 <前端目录>/dist
+  make react-inline   # 单文件构建：JS/CSS/图标全部内联为一个 HTML（双击即用）
   ```
+- **单文件发布**：`make react-inline` 使用 `vite-plugin-singlefile` 把 JS / CSS /
+  图片 / 图标全部内联成一个 HTML，默认输出 `web/single-file.html`（
+  `INLINE_OUT=prompt-manager.html` 可指定产物名），无 CDN、无网络依赖，双击即用。
 - **技术栈**：React 19、TypeScript、React Router 7（数据路由）、Zustand
   （persist / immer / devtools）、TanStack Query、Axios、React Use、
   shadcn/ui（`components.json` 中 `style: base-nova`，底座 Base UI）+
@@ -814,13 +822,14 @@ Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装�
 - 需要 root（容器内 `pip install` 到系统目录）时：
   `make shell HOST_UID=0 HOST_GID=0`。
 - 已知无害副作用：非 root UID 在容器内没有 passwd 条目，bash 提示
-  `I have no name!`；容器端口小于 1024（`app_port` 冒号后的端口）时非 root 无法绑定低端口。
+  `I have no name!`；容器端口小于 1024 时非 root 无法绑定低端口（默认应用端口
+  3000，nginx_binary 模式的 80 由镜像内 nginx 以 root 启动）。
 
 ### glibc 语义
 
-- 基础镜像按 target_codec 固定为 `python:3.13-slim-bookworm` 或
-  `golang:1.26-slim-bookworm`（slim-bookworm，glibc 2.36），保证任何
-  manylinux ≤ 2.34 标签的 wheel 都可运行。
+- 基础镜像按 target_codec 固定为 `python:3.13-slim-bookworm`、
+  `golang:<1.20/1.26>-slim-bookworm` 或 `debian:bookworm-slim`（none / node），
+  均为 slim-bookworm（glibc 2.36），保证任何 manylinux ≤ 2.34 标签的 wheel 都可运行。
 - `glibc_version` 固定为 `2.28`（不再作为输入）：仅控制 **pip download 阶段
   选用的 manylinux 标签**，下载时会请求该 glibc 及其以下的所有 manylinux 标签
   （含 manylinux2014 别名），即「兼容目标 glibc」的 wheel 集合。
@@ -845,7 +854,8 @@ Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装�
 - 启动方式由镜像 ENTRYPOINT（docker-run.sh）承载：镜像构建时 COPY
   `docker-run.sh` 并设为 `ENTRYPOINT ["/usr/local/bin/docker-run.sh"]`，脚本
   默认 `cd /app` 后运行预置入口（预装 Python 时 `python main.py`、纯 golang
-  时 `go run main.go`），带参数调用时透传执行；compose 的 app 服务写
+  时 `go run main.go`、none / node 时 `tail -f /dev/null` 保持常驻），带参数
+  调用时透传执行；compose 的 app 服务写
   `command: []`（不向 ENTRYPOINT 追加参数），并把项目根的 `docker-run.sh`
   只读挂载到镜像内同一路径覆盖副本。直接改项目根的 docker-run.sh 即可自定义
   启动方式，无需重建镜像；`docker compose run --rm app <命令>` 不受影响
@@ -920,7 +930,7 @@ scripts/manifest.md 等同名文件会报错终止——请先移走或合并）
 
 **Q: `make up` 后容器一直重启（Restarting）？**
 `python: can't open file '/app/main.py'` 类错误说明预置入口指向的入口文件不存在：
-确认项目根目录（或 `app_source_dir` 指定的子目录）下有对应入口文件，或修改
+确认应用源码目录（`SRC_ROOT`，默认项目根下的 `app/` 或 `api/`）下有对应入口文件，或修改
 项目根目录 `docker-run.sh` 的默认命令（启动方式由镜像 ENTRYPOINT 承载，改根
 目录脚本即可，无需重建镜像）。注意镜像 TAG 必须与本次导入
 的镜像归档一致（先 `make check` 自检）。
@@ -932,9 +942,9 @@ scripts/manifest.md 等同名文件会报错终止——请先移走或合并）
 属主。容器内需要 root 时：`make shell HOST_UID=0 HOST_GID=0`。
 
 **Q: SELinux Enforcing 主机上容器读不到 `/app`？**
-构建时把 `selinux_relabel` 设为 `true`（挂载追加 `:z`），或手动修改项目根
-目录 `docker-compose.yml` 中 app/dev 服务的 `volumes`，在挂载路径末尾追加
-`:z`。
+生成的 `docker/docker-compose.yml` 已在 app/dev 挂载行附近写好注释：在
+`volumes` 的应用源码挂载路径末尾追加 `:z` 即可（如 `../app/:/app:z` /
+`../api/:/app:z`）；这是宿主机安全策略层面的调整，无需重新构建镜像。
 
 **Q: `make push` 报 Python 版本错误 / 缺少 paramiko，或宿主机根本没有 Python？**
 `push-bundle.sh` 启动前会主动检查 Python 3.8+ 与 paramiko，并给出修复提示；
@@ -946,9 +956,10 @@ Docker）。重装/更新 devcontainer 时，本机已存在的固定镜像
 `SYNC_REMOTE_PATH`；用户名 + 密码与 sshkey 两种方式都支持）。
 
 **Q: 应用起来了但宿主机访问不到？**
-构建时设置 `app_port`（`host:container` 端口映射，如 `3000:3000`），并确认应用
-监听 `0.0.0.0` 而不是 `127.0.0.1`。启用 nginx 时宿主机访问 `:8080`，由 nginx
-反代到 app 的容器端口。
+应用端口固定为 `3000:3000`（nginx_binary 模式为宿主机 3000 → 容器 80），并确认
+应用监听 `0.0.0.0` 而不是 `127.0.0.1`。需要换端口时直接编辑
+`docker/docker-compose.yml` 中 app 服务的 `ports` 行。启用 nginx_service 时
+宿主机访问 `:8080`，由 nginx 反代到 app 的容器端口。
 
 **Q: 跨架构构建（amd64 Runner 构建 arm64 镜像）很慢？**
 不会出现：`platform=linux-arm64` 时工作流自动切换到 ARM 原生 Runner
@@ -987,9 +998,10 @@ Client 19 解压到 `/opt/oracle/instantclient19`（或设置 `ORACLE_CLIENT_DIR
 改选 `full` 模式，客户端会直接打进镜像。验证命令见「Oracle Instant Client」一节。
 
 **Q: 前端项目怎么离线 `npm install` / 启动 vite / webpack？**
-构建时让 `target_codec` 含 node24（如 `python3.13 + node24(npm+pnpm+npx)`），
+构建时让 `target_codec` 含 Node.js（`node24` 或 `node`，如
+`python3.13 + node24(npm+pnpm+npx)`），
 把 Npm Download 产物 `packages/` 内容放到项目根
-`deps/packages/`（或 `npm_packages_dir` 指定的目录），在项目根执行
+`docker/deps/packages/`（或运行时 `NPM_PACKAGES_DIR` 指定的目录），在项目根执行
 `bash build.sh`（一键离线加载）或 `make npm-install`
 （等价于 `npm install --offline /opt/npm-packages/*.tgz`），再 `make shell` 后
 `npm run dev -- --host 0.0.0.0`。镜像内已内置 Node.js/npm/pnpm，无需联网。

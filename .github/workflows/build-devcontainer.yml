@@ -12,7 +12,7 @@ on:
           - 'linux-amd64'
           - 'linux-arm64'
       target_codec:
-        description: 'Preinstalled language environments (python3.13 / golang1.26 / node24 with npm+pnpm+npx)'
+        description: 'Preinstalled language runtimes (python3.13 / golang1.26 / golang1.20 / node24 with npm+pnpm+npx; none = no runtime, node = Node.js 24 only)'
         type: choice
         required: true
         default: 'python3.13'
@@ -23,6 +23,10 @@ on:
           - 'golang1.26 + node24(npm+pnpm+npx)'
           - 'python3.13 + golang1.26'
           - 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+          - 'none'
+          - 'node'
+          - 'golang1.20'
+          - 'python3.13 + golang1.20'
       source_layout:
         description: 'Source layout: single_app = monolith app in app/ (requirements.txt & package.json both in app/); febe_separation = split backend (api/, requirements.txt) + frontend (web/, package.json, static build hosted by nginx)'
         type: choice
@@ -33,6 +37,11 @@ on:
           - 'febe_separation'
       pip_packages:
         description: 'Pip packages, separated by $ (e.g. numpy$pandas$requests). Leave empty for no extra packages. Requires a python3.13 target_codec.'
+        type: string
+        required: false
+        default: ''
+      golang_mods:
+        description: 'Go modules pre-downloaded into the image module cache, separated by $ (e.g. github.com/gin-gonic/gin@v1.10.0$golang.org/x/text@latest). Build-time `go mod download` fills /go/pkg/mod so the container is offline-ready. Requires a golang target_codec.'
         type: string
         required: false
         default: ''
@@ -66,17 +75,12 @@ on:
         required: false
         default: ''
       npm_packages:
-        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a node24 target_codec.'
+        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24 / node). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
         type: string
         required: false
         default: ''
-      npm_packages_dir:
-        description: 'Host folder holding the Npm Download artifact (its packages/ content: *.tgz + package.json). It is mounted read-only at /opt/npm-packages so `make npm-install` / `bash docker/build.sh` can install frontend dependencies offline. Relative values resolve against the docker/ folder (the compose project directory; default deps/packages = docker/deps/packages, created by docker/init-deps.sh) or absolute. Requires a node24 target_codec.'
-        type: string
-        required: true
-        default: 'deps/packages'
       css_framework_install:
-        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a node24 target_codec). See repo docs for details.'
+        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node24 / node). See repo docs for details.'
         type: choice
         required: true
         default: 'none'
@@ -96,7 +100,7 @@ on:
           - 'vue'
           - 'react'
       nginx_mode:
-        description: 'Nginx hosting: none = no nginx; nginx_binary = installed into the image via APT (started by docker-run.sh, external port reuses app_port); nginx_service = standalone nginx compose service (host 8080 -> container 80). Web static build (web/dist) is hosted by nginx when enabled'
+        description: 'Nginx hosting: none = no nginx; nginx_binary = installed into the image via APT (started by docker-run.sh, host 3000 -> container 80); nginx_service = standalone nginx compose service (host 8080 -> container 80). Web static build (web/dist) is hosted by nginx when enabled'
         type: choice
         required: true
         default: 'none'
@@ -136,26 +140,11 @@ on:
         options:
           - 'latest'
           - 'timestamp'
-      app_source_dir:
-        description: 'Subdirectory of the project root mounted into the container as /app (default "." = whole root; the project root is passed to install.sh at install time)'
-        type: string
-        required: true
-        default: '.'
-      app_port:
-        description: 'App port mapping "host:container" (e.g. 3000:3000); a single port maps the same host port. Empty = no port mapping. With nginx the app is reverse-proxied and only the container port is exposed on the app network.'
-        type: string
-        required: false
-        default: '3000:3000'
       env_file:
-        description: 'Env file(s) whose variables are injected into the app service (same as docker compose env_file), comma/space separated and relative to the project root or absolute (e.g. .env). Empty = none.'
+        description: 'Env file(s) whose variables are injected into the app service (same as docker compose env_file), comma/space separated and relative to the app source root (${SRC_ROOT:-../app/}) or absolute (e.g. .env). Empty = none. App port is fixed to 3000:3000; SELinux :z hints and SRC_ROOT/NPM_PACKAGES_DIR overrides are documented as comments in the generated docker-compose.yml / docker/.env.example.'
         type: string
         required: false
         default: ''
-      selinux_relabel:
-        description: 'Append :z to the /app bind mount (needed on SELinux enforcing hosts)'
-        type: boolean
-        required: true
-        default: false
       enable_sync_tool:
         description: 'Install the code-sync (push) runtime: a minimal python:3.11-slim image with paramiko, provided as a standalone compose service `push` (profile: push, restart: no, project root incl. scripts/ mounted at /project). Adds `make v-push` to run scripts/push-bundle.sh inside the container (one-off, --rm) so the host needs no Python/paramiko. `make push` still runs locally.'
         type: boolean
@@ -200,12 +189,13 @@ jobs:
         env:
           PLATFORM: ${{ inputs.platform }}
           TARGET_CODEC: ${{ inputs.target_codec }}
-          # glibc / pip 源 / Node 版本 / Go 版本 / npm 源固定，不再暴露为 workflow 输入
+          # glibc / pip 源 / Node 版本固定，不再暴露为 workflow 输入
+          # （Go 版本由 target_codec 决定：golang1.20 / golang1.26）
           GLIBC_VERSION: '2.28'
           PIP_MIRROR: 'pypi.org'
           NODE_VERSION: '24'
-          GO_VERSION: '1.26'
           PIP_PACKAGES: ${{ inputs.pip_packages }}
+          GOLANG_MODS: ${{ inputs.golang_mods }}
           APT_PACKAGES: ${{ inputs.apt_packages }}
           CUSTOM_INSTALL_CMD: ${{ inputs.custom_install_cmd }}
           ENABLE_PLAYWRIGHT: ${{ inputs.enable_playwright }}
@@ -213,7 +203,6 @@ jobs:
           PRESET_ENVS: ${{ inputs.preset_envs }}
           NPM_PACKAGES: ${{ inputs.npm_packages }}
           NPM_REGISTRY: 'Official (npmjs.org)'
-          NPM_PACKAGES_DIR: ${{ inputs.npm_packages_dir }}
           CSS_FRAMEWORK_INSTALL: ${{ inputs.css_framework_install }}
           ENABLE_FE_FRAMEWORK: ${{ inputs.enable_fe_framework }}
           SOURCE_LAYOUT: ${{ inputs.source_layout }}
@@ -225,10 +214,7 @@ jobs:
           DEV_IMAGE_ONLY: ${{ inputs.image_mode == 'dev-only' }}
           IMAGE_PREFIX: ${{ inputs.image_prefix }}
           IMAGE_TAG: ${{ inputs.image_tag }}
-          APP_SOURCE_DIR: ${{ inputs.app_source_dir }}
-          APP_PORT: ${{ inputs.app_port }}
           ENV_FILE: ${{ inputs.env_file }}
-          SELINUX_RELABEL: ${{ inputs.selinux_relabel }}
           ENABLE_SYNC_TOOL: ${{ inputs.enable_sync_tool }}
           IMAGE_MODE: ${{ inputs.image_mode }}
         run: python scripts/devcontainer-builder/main.py
@@ -239,6 +225,7 @@ jobs:
           SOURCE_LAYOUT: ${{ inputs.source_layout }}
           FE_FRAMEWORK: ${{ inputs.enable_fe_framework }}
           NGINX_MODE: ${{ inputs.nginx_mode }}
+          GOLANG_MODS: ${{ inputs.golang_mods }}
           ENABLE_SYNC_TOOL: ${{ inputs.enable_sync_tool }}
         run: |
           set -euo pipefail
@@ -273,8 +260,12 @@ jobs:
           if [ "$LAYOUT" = "febe_separation" ]; then
             grep -q 'SRC_ROOT:-../api/' /tmp/compose.start.tpl \
               || { echo "::error::febe_separation 布局 compose 挂载默认值应为 \${SRC_ROOT:-../api/}"; exit 1; }
-            grep -q 'web' /tmp/compose.start.tpl \
-              || { echo "::error::febe_separation 布局 compose 模板缺少 web 目录接线"; exit 1; }
+            # 前端 web/ 只在启用 nginx 时进 compose（挂载 web/dist 静态产物）；
+            # nginx_mode=none 时 compose 不需要引用 web/
+            if [ "$NGINX_MODE" != "none" ]; then
+              grep -q 'web' /tmp/compose.start.tpl \
+                || { echo "::error::febe_separation + nginx 布局 compose 模板缺少 web 目录接线"; exit 1; }
+            fi
           else
             grep -q 'SRC_ROOT:-../app/' /tmp/compose.start.tpl \
               || { echo "::error::single_app 布局 compose 挂载默认值应为 \${SRC_ROOT:-../app/}"; exit 1; }
@@ -308,14 +299,26 @@ jobs:
             || { echo "::error::docker-run.sh 语法错误"; exit 1; }
           grep -q 'cd /app' /tmp/docker-run.sh \
             || { echo "::error::docker-run.sh 缺少 cd /app"; exit 1; }
-          # 占位入口按 target_codec 生成：python3.13 → main.py，golang1.26 → main.go
+          # 占位入口按 target_codec 生成：python3.13 → main.py，golang* → main.go
           if [ "$TARGET_CODEC" != "${TARGET_CODEC/python3.13/}" ]; then
             grep -q 'devcontainer-src/main.py$' /tmp/src_tgz.list \
               || { echo "::error::src 包缺少占位 main.py"; exit 1; }
           fi
-          if [ "$TARGET_CODEC" != "${TARGET_CODEC/golang1.26/}" ]; then
+          if [ "$TARGET_CODEC" != "${TARGET_CODEC/golang/}" ]; then
             grep -q 'devcontainer-src/main.go$' /tmp/src_tgz.list \
               || { echo "::error::src 包缺少占位 main.go"; exit 1; }
+            if [ -n "$GOLANG_MODS" ]; then
+              grep -q 'go mod download' /tmp/Dockerfile.check \
+                || { echo "::error::golang_mods 未在 Dockerfile 中执行 go mod download"; exit 1; }
+            fi
+          fi
+          # SELinux :z 提示随 compose 注释分发（不再作为 workflow 参数）
+          grep -q 'SELinux Enforcing' /tmp/compose.start.tpl \
+            || { echo "::error::compose 模板缺少 SELinux :z 注释提示"; exit 1; }
+          # 应用端口固定 3000:3000（app_port 参数已移除；nginx 模式端口映射不同）
+          if [ "$NGINX_MODE" = "none" ]; then
+            grep -q '3000:3000' /tmp/compose.start.tpl \
+              || { echo "::error::compose 模板缺少默认端口映射 3000:3000"; exit 1; }
           fi
           # 项目根目录操作文件（install.sh 复制到 src root）与忽略文件
           grep -q 'devcontainer-src/Makefile$' /tmp/src_tgz.list \
@@ -663,13 +666,13 @@ jobs:
               "target_codec": ("python3.13", "choice"),
               "source_layout": ("single_app", "choice"),
               "pip_packages": ("", "string"),
+              "golang_mods": ("", "string"),
               "apt_packages": ("", "string"),
               "custom_install_cmd": ("", "string"),
               "enable_playwright": ("false", "boolean"),
               "enable_oracle_instantclient": ("none", "choice"),
               "preset_envs": ("", "string"),
               "npm_packages": ("", "string"),
-              "npm_packages_dir": ("deps/packages", "string"),
               "css_framework_install": ("none", "choice"),
               "enable_fe_framework": ("none", "choice"),
               "nginx_mode": ("none", "choice"),
@@ -677,10 +680,7 @@ jobs:
               "image_mode": ("prod-only", "choice"),
               "image_prefix": ("mydevc1", "string"),
               "image_tag": ("latest", "choice"),
-              "app_source_dir": (".", "string"),
-              "app_port": ("3000:3000", "string"),
               "env_file": ("", "string"),
-              "selinux_relabel": ("false", "boolean"),
               "enable_sync_tool": ("false", "boolean"),
           }
           text = Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -793,7 +793,7 @@ jobs:
       - name: Verify oracle / npm / frontend framework wiring
         env:
           ORACLE_MODE: ${{ inputs.enable_oracle_instantclient }}
-          NODE_ENABLED: ${{ contains(inputs.target_codec, 'node24') || inputs.enable_fe_framework != 'none' }}
+          NODE_ENABLED: ${{ contains(inputs.target_codec, 'node') || inputs.enable_fe_framework != 'none' }}
           TARGET_CODEC: ${{ inputs.target_codec }}
           SOURCE_LAYOUT: ${{ inputs.source_layout }}
           CSS_FRAMEWORK_INSTALL: ${{ inputs.css_framework_install }}
@@ -1010,14 +1010,27 @@ jobs:
             grep -q 'VP_NODE_MANAGER=no' /tmp/Dockerfile \
               || { echo "::error::$FE_NAME 模式 Dockerfile 应设置 VP_NODE_MANAGER=no"; exit 1; }
             for tgt in "$FE_PREFIX-init" "$FE_PREFIX-dev" "$FE_PREFIX-check" \
-                       "$FE_PREFIX-build" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
+                       "$FE_PREFIX-build" "$FE_PREFIX-inline" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
               grep -qE "^$tgt:" /tmp/Makefile \
                 || { echo "::error::Makefile 缺少 $tgt 目标"; exit 1; }
             done
+            # 单文件内联构建：INLINE=1 + vite-plugin-singlefile + dist-inline 产物
+            grep -q 'INLINE=1' /tmp/Makefile \
+              || { echo "::error::Makefile 单文件目标缺少 INLINE=1"; exit 1; }
+            grep -q 'dist-inline/index.html' /tmp/Makefile \
+              || { echo "::error::Makefile 单文件目标缺少 dist-inline/index.html"; exit 1; }
+            tar xzf "$SRC_TGZ" -O "devcontainer-src/docker/$FE_TEMPLATE/package.json" > /tmp/fe_pkg.json
+            grep -q 'vite-plugin-singlefile' /tmp/fe_pkg.json \
+              || { echo "::error::$FE_NAME 模板 package.json 缺少 vite-plugin-singlefile"; exit 1; }
+            tar xzf "$SRC_TGZ" -O "devcontainer-src/docker/$FE_TEMPLATE/vite.config.ts" > /tmp/fe_vite.ts
+            grep -q 'viteSingleFile' /tmp/fe_vite.ts \
+              || { echo "::error::$FE_NAME 模板 vite.config.ts 缺少 viteSingleFile（INLINE 模式）"; exit 1; }
+            grep -q 'INLINE=1 pnpm exec vp build' /tmp/Dockerfile \
+              || { echo "::error::$FE_NAME 镜像构建缺少单文件内联构建冒烟测试"; exit 1; }
             # 安装后的 docs/DEVCONTAINER.md（包内 README.md）需列出新增 make 命令
             tar xzf "$SRC_TGZ" -O devcontainer-src/README.md > /tmp/README.src.md
             for tgt in "$FE_PREFIX-init" "$FE_PREFIX-dev" "$FE_PREFIX-check" \
-                       "$FE_PREFIX-build" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
+                       "$FE_PREFIX-build" "$FE_PREFIX-inline" "$FE_PREFIX-test" "$FE_PREFIX-e2e"; do
               grep -q "make $tgt" /tmp/README.src.md \
                 || { echo "::error::docs/DEVCONTAINER.md 缺少 make $tgt 说明"; exit 1; }
             done

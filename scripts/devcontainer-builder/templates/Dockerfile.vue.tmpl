@@ -75,5 +75,8 @@ RUN set -eux; \
         fs.writeFileSync(f,s)"; \
     pnpm install --no-frozen-lockfile --registry {{NPM_REGISTRY_URL}}; \
     pnpm exec vp fmt; \
+    INLINE=1 pnpm exec vp build; \
+    test -s dist-inline/index.html; \
+    rm -rf dist-inline; \
     pnpm exec playwright install --with-deps chromium; \
     chmod -R a+rX {{VUE_TEMPLATE_DIR}} {{VUE_PLAYWRIGHT_DIR}}
