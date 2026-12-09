@@ -64,6 +64,11 @@ on:
         type: string
         required: false
         default: ''
+      package_prefix:
+        description: 'Optional artifact name prefix. If set (e.g. app), the artifact becomes app_wheels_<platform>_<python_version>_<mmdd-HHMM>.zip.'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -170,18 +175,27 @@ jobs:
           fi
           echo "wheels/requirements.txt first line OK: $first_line"
 
-      - name: Generate artifact name timestamp
+      - name: Generate artifact name
         id: artifact_ts
+        env:
+          PACKAGE_PREFIX: ${{ inputs.package_prefix }}
         run: |
           set -euo pipefail
           ts="$(date -u '+%m%d-%H%M')"
+          prefix="$(printf '%s' "$PACKAGE_PREFIX" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -n "$prefix" ]; then
+            name="${prefix}_wheels_${{ inputs.platform }}_${{ inputs.python_version }}_${ts}"
+          else
+            name="wheels_${{ inputs.platform }}_${{ inputs.python_version }}_${ts}"
+          fi
           echo "Using artifact timestamp: $ts"
-          echo "ts=$ts" >> "$GITHUB_OUTPUT"
+          echo "Using artifact name: $name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - name: Upload wheels artifact
         uses: actions/upload-artifact@v4
         with:
-          name: wheels_${{ inputs.platform }}_${{ inputs.python_version }}_${{ steps.artifact_ts.outputs.ts }}
+          name: ${{ steps.artifact_ts.outputs.name }}
           path: wheels
           if-no-files-found: error
 
@@ -193,7 +207,7 @@ jobs:
           GLIBC_VERSION: ${{ inputs.glibc_version }}
           PIP_MIRROR: ${{ inputs.pip_mirror }}
           INDEX_URL: ${{ steps.mirror.outputs.url }}
-          ARTIFACT_TS: ${{ steps.artifact_ts.outputs.ts }}
+          ARTIFACT_NAME: ${{ steps.artifact_ts.outputs.name }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -270,7 +284,7 @@ jobs:
             echo ""
             echo "### Offline install guide"
             echo ""
-            echo "Download the \`wheels_${PLATFORM}_${PYTHON_VERSION}_${ARTIFACT_TS}.zip\` artifact from this run, extract it, then install offline on a \`$PLATFORM\`/\`$ARCH\` machine with Python \`$PYTHON_VERSION\`:"
+            echo "Download the \`${ARTIFACT_NAME}.zip\` artifact from this run, extract it, then install offline on a \`$PLATFORM\`/\`$ARCH\` machine with Python \`$PYTHON_VERSION\`:"
             echo ""
             echo '```bash'
             echo "cd wheels"

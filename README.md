@@ -12,7 +12,7 @@
 2. 进入 Fork 后的仓库，点击顶部 **Actions** 标签。
 3. 在左侧工作流列表中选择 **Pip Download**，点击 **Run workflow**。
 4. 填写触发参数（见下表），点击 **Run workflow** 启动。
-5. 运行完成后打开该次运行，在 **Summary** 底部的 **Artifacts** 区域下载 `wheels_<platform>_<python_version>_<mmdd-HHMM>.zip` 产物。
+5. 运行完成后打开该次运行，在 **Summary** 底部的 **Artifacts** 区域下载 `wheels_<platform>_<python_version>_<mmdd-HHMM>.zip` 产物（若填写了 `package_prefix`，则产物名为 `<package_prefix>_wheels_<platform>_<python_version>_<mmdd-HHMM>.zip`）。
 6. 解压产物后，在内网/目标机器上执行 `pip install -r requirements.txt` 即可离线安装全部依赖。
 
 ### 触发参数（Inputs）
@@ -26,6 +26,7 @@
 | `pip_mirror` | 是 | `THU (tuna)` / `Aliyun` / `USTC` / `Official (pypi.org)` / `Other (custom URL)` | `THU (tuna)` | pip 镜像源 |
 | `custom_mirror_url` | 否 | 任意 URL | 空 | 仅当 `pip_mirror` 为 `Other (custom URL)` 时必填 |
 | `requirements` | 否 | 文本 | 空 | requirements.txt 内容；留空则使用仓库内的 `scripts/pip/requirements.txt` |
+| `package_prefix` | 否 | 文本 | 空 | 产物名前缀；非空时产物名变为 `<package_prefix>_wheels_<platform>_<python_version>_<mmdd-HHMM>.zip`，例如 `app_wheels_win_3.13_1208-1018.zip` |
 
 > **提示：`requirements` 输入框无法直接换行**，请使用 `$` 表示换行。例如输入
 > `requests!=2.0.0$fastapi$oracledb` 会被解析为三行：
