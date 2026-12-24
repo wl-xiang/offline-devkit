@@ -259,23 +259,14 @@ jobs:
           fi
 
           # 2) BUILD_NUMBER：构建该 release 的官方 release workflow（push 到 tag 触发）的 run_number。
-          #    注意：不能要求整个 workflow 的 conclusion 为 success。官方 release.yml 中
-          #    release_compliance_check 等收尾 job 失败会把整个 run 标为 failure，但此前
-          #    bundle / upload_release_assets 已成功并发布了 release 资产
-          #    （例如 v1.33.0：run #403 因 release_compliance_check 失败，但资产已上传，
-          #    二进制中烘焙的 BUILD_NUMBER 仍为 403）。
-          #    因此优先取成功的 run，没有则回退到最近一次非 cancelled/skipped 的 run。
           build_number="$(gh api "repos/zed-industries/zed/actions/runs?branch=$TAG&per_page=30" \
             --jq '[.workflow_runs[]
                    | select(.path == ".github/workflows/release.yml"
                             and .event == "push"
-                            and .conclusion != "cancelled"
-                            and .conclusion != "skipped")]
-                   | sort_by(.created_at) | reverse
-                   | (map(select(.conclusion == "success")) + .)[0].run_number // empty')" \
+                            and .conclusion == "success")][0].run_number // empty')" \
             || true
           if [ -z "$build_number" ]; then
-            fail "未找到 tag \`$TAG\` 对应的 \`release.yml\` workflow run，无法获取官方 BUILD_NUMBER。"
+            fail "未找到 tag \`$TAG\` 对应的成功 \`release.yml\` workflow run，无法获取官方 BUILD_NUMBER。"
           fi
           if ! [[ "$build_number" =~ ^[0-9]+$ ]]; then
             fail "解析出的 BUILD_NUMBER 不合法：\`$build_number\`。"
