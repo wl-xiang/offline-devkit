@@ -25,7 +25,7 @@
 2. **按架构构建 + 冒烟测试**：在对应原生 runner（`ubuntu-24.04` / `ubuntu-24.04-arm`）构建镜像，运行 `smoke-test.sh` 验证工具链版本、首次注册/登录/鉴权、Host 围栏、离线启动、非 root 运行、重启恢复等；失败时上传容器日志。
 3. **产出**：
    - `release_type=ghcr`：推送单架构镜像到 `ghcr.io/<owner>/dsh-web`，全部平台成功后由 `publish` 任务合并多架构标签；
-   - `release_type=artifact`：`pack-artifact.sh` 导出离线镜像包（含 `image-<arch>.tar.gz`、`docker-compose.yml`、预填的 `.env`、`README.md`、`SHA256SUMS`），并用 Docker 20.10 容器验证旧版 Docker 也能导入。
+   - `release_type=artifact`：`pack-artifact.sh` 导出离线镜像包（含 `image-<arch>.tar.gz`、`docker-compose.yml`、预填的 `.env`、`README.md`、`SHA256SUMS`），并用 Docker 20.10 容器验证旧版 Docker 也能导入。离线包是本次运行唯一的 Artifact（`docker/build-push-action` 的构建记录 `.dockerbuild` 已关闭上传，避免混入无效构件）。
 
 ## 产物与部署入口
 
