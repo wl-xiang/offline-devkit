@@ -228,6 +228,8 @@ jobs:
           path: dist/artifact-${{ matrix.arch }}
           retention-days: 14
           if-no-files-found: error
+          # upload-artifact v4 默认排除隐藏文件；离线包里的 .env 是隐藏文件，必须显式包含
+          include-hidden-files: true
 
   # ---------------------------------------------------------------------------
   # 3. ghcr：所有平台都成功后，合并多架构标签
