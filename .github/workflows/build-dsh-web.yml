@@ -151,6 +151,10 @@ jobs:
 
       - name: 构建本地镜像
         uses: docker/build-push-action@v6
+        env:
+          # build-push-action v6 默认把构建记录上传为 <repo>~<run>.dockerbuild 构件（供 Docker Desktop
+          # 导入查看），它不是有效 zip，会混在 Artifacts 里干扰使用者；关闭上传，job summary 不受影响
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
           context: scripts/dsh-web-builder/docker
           file: scripts/dsh-web-builder/docker/Dockerfile
