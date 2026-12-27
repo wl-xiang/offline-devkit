@@ -170,6 +170,29 @@ npm install npm-offline-packages
 
 > 安全策略：永不删除排队/进行中（`queued` / `in_progress`）的记录，也不删除本工作流自身的运行记录；删除操作需要 `actions: write` 权限。
 
+## 通过 GitHub Action 构建 DSH Web Docker 镜像
+
+本仓库提供一个人工触发的 GitHub Actions 工作流 `.github/workflows/build-dsh-web.yml`，构建可暴露到公网并强制登录鉴权的 DeepSeek Harness（dsh）Web 镜像：基于 `python:3.13-slim-bookworm`，预装 Node.js 26、Go 1.27、pnpm、Docker CLI（仅客户端）与内置插件（`dsh-better-sidebar`、`dsh-web-startup-auth`），支持追加额外插件，产出可推送到 GHCR 或导出为离线镜像包（Actions artifact），配合 Compose 在 Linux AMD64 / ARM64 内网服务器部署。
+
+### 使用方法
+
+1. 进入 **Actions** → **Build DSH Web Image** → **Run workflow**，选择参数后运行（或推送 `w*` 标签使用默认参数构建）。
+2. 等待构建与冒烟测试通过：`release_type=ghcr` 时在仓库 **Packages** 获取 `ghcr.io/<owner>/dsh-web:<标签>`；`release_type=artifact` 时在运行页 **Artifacts** 下载离线镜像包（保留 14 天）。
+3. 按 [scripts/dsh-web-builder/README.md](scripts/dsh-web-builder/README.md) 的步骤用 `docker-compose.yml` 与 `.env` 启动容器，首次访问后**立即**在浏览器注册管理员（约定 `dsh / dsh@1234`；注册完成前任何人可注册为管理员）。
+
+### 触发参数（Inputs）
+
+| 参数 | 必填 | 取值 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `dsh_version` | 是 | `0.3.0-rc.5` / `latest` | `0.3.0-rc.5` | 手动维护的固定默认值（内置插件均已适配的最高版本），**不是 `latest`**；`latest` 构建前会做兼容性预检 |
+| `dsh_extra_plugins` | 否 | 文本 | 空 | 英文逗号分隔的额外插件规格，内容即 `dsh plugin --profile web add` 后面的部分，例：`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git` |
+| `release_type` | 是 | `ghcr` / `artifact` | `ghcr` | `ghcr` 推送到 GitHub Container Registry；`artifact` 导出离线镜像包作为构件 |
+| `platforms` | 是 | `linux/amd64` / `linux/arm64` 及逗号分隔组合 | `linux/amd64` | 目标平台列表，如 `linux/amd64,linux/arm64` |
+
+> 定时任务每周一 09:00（北京时间）检查 npm 上是否有「高于默认值且内置插件都已声明适配」的 dsh 新版本，如有则创建 `dsh-upstream` 标签的 Issue 提醒维护者前移默认值，只提醒不自动构建。
+
+> 完整说明（部署、变量表、备份恢复升级回滚、修改/重置密码、反向代理参考配置、已知限制与故障排查）见 [scripts/dsh-web-builder/README.md](scripts/dsh-web-builder/README.md)。
+
 ## 功能特性
 
 ### Python 包下载 (scripts/pip/pip_download.py)
@@ -381,6 +404,7 @@ npm install --offline
 │       ├── pip_download.yml       # pip 离线下载 Action
 │       ├── npm_download.yml       # npm 离线下载 Action
 │       ├── build-devcontainer.yml # 离线开发环境镜像构建 Action
+│       ├── build-dsh-web.yml      # DSH Web 镜像构建 Action
 │       └── cleanup-run-history.yml # 工作流运行历史清理 Action
 ├── docs/                          # 文档目录
 │   ├── npm-offline-package-guide.md
@@ -408,6 +432,12 @@ npm install --offline
 │       ├── README.md              # 构建工具说明（参数/模板/本地运行）
 │       ├── lib/                   # params/render/pip/docker/package/summary
 │       └── templates/             # Dockerfile/compose/Makefile 等模板
+│   └── dsh-web-builder/           # DSH Web 镜像构建与部署（见其 README.md）
+│       ├── README.md              # 部署/使用/变量/备份升级/反向代理/已知限制
+│       ├── build.sh               # 本机架构构建脚本
+│       ├── docker/                # Dockerfile、entrypoint、install-plugins、compose、.env.example
+│       ├── scripts/               # 校验、预检、冒烟测试、合并/打包/上游检查脚本
+│       └── docs/                  # 项目执行计划书
 ├── .gitignore
 ├── README.md
 ├── clear.bat                      # Windows 清理脚本

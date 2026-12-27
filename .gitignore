@@ -9,3 +9,4 @@ __pycache__/
 bundles/
 *.tgz
 .uploads/
+.env

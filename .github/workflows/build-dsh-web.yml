@@ -1,0 +1,288 @@
+# =============================================================================
+# DSH Web 镜像构建（scripts/dsh-web-builder/ 子项目）
+#
+#   本文件只做编排，具体逻辑全部在 scripts/dsh-web-builder/ 下的脚本里：
+#     - 输入校验与矩阵生成        scripts/validate-inputs.sh
+#     - dsh 版本兼容性预检         scripts/check-latest-compat.sh
+#     - 冒烟测试（11 项断言）      scripts/smoke-test.sh
+#     - 导出离线镜像包（artifact） scripts/pack-artifact.sh
+#     - 合并多架构标签（ghcr）     scripts/merge-manifest.sh
+#     - 每周上游新版本检查         scripts/check-upstream.sh
+#
+#   触发方式：
+#     - 手动 workflow_dispatch（dsh_version / dsh_extra_plugins / release_type / platforms）
+#     - 推送 w* 标签（如 w2026.12.27）→ 等价于默认输入 + 额外推送同名镜像标签
+#     - 每周一 09:00（北京时间）定时检查上游 dsh 新版本，只开 Issue 提醒，不构建
+# =============================================================================
+name: Build DSH Web Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      dsh_version:
+        description: 'dsh 版本（latest = 安装 npm latest，构建前会校验内置插件是否声明适配）'
+        type: choice
+        required: true
+        default: '0.3.0-rc.5'
+        options:
+          - '0.3.0-rc.5'
+          - latest
+      dsh_extra_plugins:
+        description: '额外插件（英文逗号分隔的 npm 规格，如 pkg-a@1.0.0,pkg-b@latest；可留空）'
+        type: string
+        required: false
+        default: ''
+      release_type:
+        description: '产出方式：ghcr = 推送到 GHCR；artifact = 导出离线镜像包'
+        type: choice
+        required: true
+        default: ghcr
+        options:
+          - ghcr
+          - artifact
+      platforms:
+        description: '目标平台（英文逗号分隔：linux/amd64、linux/arm64 或两者）'
+        type: string
+        required: true
+        default: 'linux/amd64'
+  push:
+    tags:
+      - 'w*'
+  schedule:
+    # 每周一 09:00（北京时间），UTC 周一 01:00
+    - cron: '0 1 * * 1'
+
+# 同一工作流串行执行；不取消进行中的运行（避免打断正在推送/导出的构建）
+concurrency:
+  group: build-dsh-web-${{ github.event_name == 'schedule' && 'upstream' || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. 校验输入、生成平台矩阵、dsh 版本兼容性预检
+  # ---------------------------------------------------------------------------
+  prepare:
+    name: 校验输入与版本预检
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.validate.outputs.matrix }}
+      platforms: ${{ steps.validate.outputs.platforms }}
+      archs: ${{ steps.validate.outputs.archs }}
+      has_amd64: ${{ steps.validate.outputs.has_amd64 }}
+      has_arm64: ${{ steps.validate.outputs.has_arm64 }}
+      release_type: ${{ steps.validate.outputs.release_type }}
+      dsh_version: ${{ steps.validate.outputs.dsh_version }}
+      dsh_default_version: ${{ steps.validate.outputs.dsh_default_version }}
+      resolved_version: ${{ steps.precheck.outputs.resolved_version }}
+      extra_plugins: ${{ steps.validate.outputs.extra_plugins }}
+      plugins_label: ${{ steps.validate.outputs.plugins_label }}
+      image_name: ${{ steps.validate.outputs.image_name }}
+      date: ${{ steps.validate.outputs.date }}
+      short_sha: ${{ steps.validate.outputs.short_sha }}
+      git_tag: ${{ steps.validate.outputs.git_tag }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 校验输入并生成构建矩阵
+        id: validate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          # 只有手动触发才有 inputs；标签推送与定时触发回退为空，由脚本取默认值
+          INPUT_DSH_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.dsh_version || '' }}
+          INPUT_DSH_EXTRA_PLUGINS: ${{ github.event_name == 'workflow_dispatch' && inputs.dsh_extra_plugins || '' }}
+          INPUT_RELEASE_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_type || '' }}
+          INPUT_PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || '' }}
+          DSH_DEFAULT_VERSION: '0.3.0-rc.5'
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+        run: bash scripts/dsh-web-builder/scripts/validate-inputs.sh
+
+      - name: dsh 版本兼容性预检
+        id: precheck
+        env:
+          DSH_VERSION_REQUESTED: ${{ steps.validate.outputs.dsh_version }}
+          DSH_DEFAULT_VERSION: ${{ steps.validate.outputs.dsh_default_version }}
+        run: bash scripts/dsh-web-builder/scripts/check-latest-compat.sh
+
+      - name: 输出摘要
+        env:
+          SUMMARY_PLATFORMS: ${{ steps.validate.outputs.platforms }}
+          SUMMARY_RELEASE: ${{ steps.validate.outputs.release_type }}
+          SUMMARY_DSH: ${{ steps.precheck.outputs.resolved_version }}
+          SUMMARY_PLUGINS: ${{ steps.validate.outputs.plugins_label }}
+        run: |
+          {
+            echo "### DSH Web 构建参数"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 平台 | \`${SUMMARY_PLATFORMS}\` |"
+            echo "| 产出方式 | \`${SUMMARY_RELEASE}\` |"
+            echo "| dsh 版本（解析后） | \`${SUMMARY_DSH}\` |"
+            echo "| 插件 | \`${SUMMARY_PLUGINS}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 2. 每平台各自在原生运行机上构建 → 冒烟测试 → 推送单架构标签 / 导出离线包
+  # ---------------------------------------------------------------------------
+  build-test:
+    name: 构建+冒烟 (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建本地镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: scripts/dsh-web-builder/docker
+          file: scripts/dsh-web-builder/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: dsh-web:local
+          # 关闭构建证明与 SBOM 附加清单，保证导出/拉取的镜像能被旧版本 Docker 导入
+          provenance: false
+          sbom: false
+          build-args: |
+            DSH_VERSION=${{ needs.prepare.outputs.resolved_version }}
+            DSH_LABEL_VERSION=${{ needs.prepare.outputs.resolved_version }}
+            DSH_EXTRA_PLUGINS=${{ needs.prepare.outputs.extra_plugins }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            dsh.plugins=${{ needs.prepare.outputs.plugins_label }}
+          cache-from: type=gha,scope=dsh-web-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=dsh-web-${{ matrix.arch }}
+
+      - name: 冒烟测试（11 项断言）
+        env:
+          IMAGE: dsh-web:local
+          DSH_VERSION_EXPECTED: ${{ needs.prepare.outputs.resolved_version }}
+          TEST_PORT: '13080'
+          SMOKE_LOG_DIR: ${{ runner.temp }}/smoke-logs
+        run: bash scripts/dsh-web-builder/scripts/smoke-test.sh
+
+      - name: 失败时上传容器日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/smoke-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # ---- ghcr：推送带架构后缀的单架构标签，多架构标签由 publish 合并 ------
+      - name: 登录 GHCR
+        if: success() && needs.prepare.outputs.release_type == 'ghcr'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 推送单架构标签到 GHCR
+        if: success() && needs.prepare.outputs.release_type == 'ghcr'
+        env:
+          IMAGE_NAME: ${{ needs.prepare.outputs.image_name }}
+          DATE: ${{ needs.prepare.outputs.date }}
+          RESOLVED_VERSION: ${{ needs.prepare.outputs.resolved_version }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/dsh-web-builder/scripts/push-arch-tag.sh
+
+      # ---- artifact：导出离线镜像包并上传为 Actions 构件 --------------------
+      - name: 导出离线镜像包
+        if: success() && needs.prepare.outputs.release_type == 'artifact'
+        env:
+          IMAGE: dsh-web:local
+          ARCH: ${{ matrix.arch }}
+          DSH_VERSION: ${{ needs.prepare.outputs.resolved_version }}
+          DATE: ${{ needs.prepare.outputs.date }}
+          OUT_DIR: dist/artifact-${{ matrix.arch }}
+          COMPOSE_FILE: scripts/dsh-web-builder/docker/docker-compose.yml
+          ENV_EXAMPLE: scripts/dsh-web-builder/docker/.env.example
+          VERIFY_OLD_DOCKER: '1'
+        run: bash scripts/dsh-web-builder/scripts/pack-artifact.sh
+
+      - name: 上传离线镜像包
+        if: success() && needs.prepare.outputs.release_type == 'artifact'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-web-artifact-${{ matrix.arch }}-${{ needs.prepare.outputs.date }}-dsh${{ needs.prepare.outputs.resolved_version }}
+          path: dist/artifact-${{ matrix.arch }}
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 3. ghcr：所有平台都成功后，合并多架构标签
+  # ---------------------------------------------------------------------------
+  publish:
+    name: 合并多架构标签
+    needs: [prepare, build-test]
+    if: success() && needs.prepare.outputs.release_type == 'ghcr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 合并 manifest 并推送多架构标签
+        env:
+          IMAGE_NAME: ${{ needs.prepare.outputs.image_name }}
+          DATE: ${{ needs.prepare.outputs.date }}
+          RESOLVED_VERSION: ${{ needs.prepare.outputs.resolved_version }}
+          SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          GIT_TAG: ${{ needs.prepare.outputs.git_tag }}
+          HAS_AMD64: ${{ needs.prepare.outputs.has_amd64 }}
+          HAS_ARM64: ${{ needs.prepare.outputs.has_arm64 }}
+        run: bash scripts/dsh-web-builder/scripts/merge-manifest.sh
+
+  # ---------------------------------------------------------------------------
+  # 4. 定时：检查上游 dsh 新版本（只开 Issue 提醒，不自动构建）
+  # ---------------------------------------------------------------------------
+  check-upstream:
+    name: 检查上游 dsh 新版本
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 检查上游新版本并提醒
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/dsh-web-builder/scripts/check-upstream.sh

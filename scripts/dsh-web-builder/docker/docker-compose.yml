@@ -1,0 +1,118 @@
+# =============================================================================
+# DSH Web 部署用 docker-compose.yml
+#
+# 使用方式：
+#   cp .env.example .env        # 按需修改 .env（镜像地址、端口、平台、密码等）
+#   docker compose up -d        # 启动
+#   docker compose logs -f      # 查看日志
+#
+# 说明：
+#   - 变量统一写在同目录的 .env 中，compose 会自动读取它做插值；
+#   - 这里刻意不用 env_file 整体注入容器，而是只把需要的变量逐个传入，
+#     且 root 密码通过 secrets（文件挂载）传递，不进入容器环境变量，
+#     这样 `docker exec` 进入容器后的 shell 里看不到 ROOT_PASSWORD。
+# =============================================================================
+services:
+  dsh-web:
+    # 镜像地址：ghcr 推送的镜像，或离线导入后的 dsh-web:local
+    image: ${DSH_WEB_IMAGE:?请在 .env 中设置 DSH_WEB_IMAGE（参考 .env.example）}
+
+    # 本地构建时取消注释（构建上下文为本文件所在目录）：
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    #   args:
+    #     DSH_VERSION: 0.3.0-rc.5
+    #     DSH_EXTRA_PLUGINS: ""
+
+    # 目标平台：linux/amd64 或 linux/arm64，必须与服务器架构及镜像架构一致
+    platform: ${DSH_WEB_PLATFORM:-linux/amd64}
+
+    container_name: dsh-web
+    # init: true 让容器内 PID 1 使用 init 进程回收僵尸进程（dsh 会派生 shell 子进程）
+    init: true
+    # 与 DSH_WEB_RESTART_MODE=exit 配合：界面上的「重启」让进程退出后由 Docker 重新拉起
+    restart: unless-stopped
+    # 给会话数据留出落盘时间
+    stop_grace_period: 30s
+
+    ports:
+      # 宿主机端口:容器内 3080。对外暴露前请先完成首次注册（见 README 安全提示）
+      - "${DSH_WEB_PORT:-3080}:3080"
+
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 固定使用退出码托管模式：界面「重启」→ 进程退出 → Docker 重新拉起，
+      # 新进程日志仍然进入 docker logs（不要改成插件默认的自重启模式）
+      DSH_WEB_RESTART_MODE: ${DSH_WEB_RESTART_MODE:-exit}
+      # 内网自签证书路径（Node 不读系统证书库，需用 NODE_EXTRA_CA_CERTS 指定）
+      NODE_EXTRA_CA_CERTS: ${NODE_EXTRA_CA_CERTS:-}
+      # 追加到 dsh Host 信任围栏的地址（逗号分隔），经域名/宿主机 IP 访问出现 403 forbidden 时填写
+      DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
+      # 对外访问地址（反向代理场景），例如 https://dsh.example.com/
+      DSH_PUBLIC_URL: ${DSH_PUBLIC_URL:-}
+      # 出网代理
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      # 内网包源（默认全部留空，不做任何自动配置，由使用者按需填写）
+      NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-}
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+      GOPROXY: ${GOPROXY:-}
+      # 可选：挂载 docker.sock 时，宿主机 docker 组的 gid（stat -c '%g' /var/run/docker.sock）
+      DOCKER_GID: ${DOCKER_GID:-}
+
+    # root 密码以 secret 文件挂载到 /run/secrets/root_password（内容来自 .env 的 ROOT_PASSWORD），
+    # 不进入容器环境变量；为空时 entrypoint 会锁定 root 账号
+    secrets:
+      - root_password
+
+    volumes:
+      # dsh 数据卷（HOME=/data/home, DSH_HOME=/data/home/.dsh）：会话、凭据、设置、日志
+      - dsh-home:/data
+      # 默认工作区；如需改用宿主机目录见下方注释
+      - workspace:/workspace
+
+    # 如想把工作区映射到宿主机目录（宿主机目录属主需为 uid/gid 1000，或执行 chown -R 1000:1000 <目录>）：
+    # volumes:
+    #   - dsh-home:/data
+    #   - /srv/dsh/workspace:/workspace
+
+    # 如确需让容器内使用宿主机 Docker（等同于授予宿主机 root 权限，风险自担）：
+    #   - 先把 /var/run/docker.sock 挂载进来
+    #   - 再在 .env 中把 DOCKER_GID 设为宿主机 docker 组的 gid（stat -c '%g' /var/run/docker.sock），
+    #     entrypoint 会把 dsh 用户加入该组，否则 dsh 用户仍无权访问 socket
+    # volumes:
+    #   - dsh-home:/data
+    #   - workspace:/workspace
+    #   - /var/run/docker.sock:/var/run/docker.sock
+
+    # Agent 可能运行浏览器类工具，默认 64MB 的 /dev/shm 会导致崩溃
+    shm_size: 1gb
+    # 防止失控脚本耗尽宿主机进程数
+    pids_limit: 2048
+
+    # 健康检查：/api/auth/status 返回 200 即健康（不把「已注册」作为健康条件）
+    # 启动宽限期覆盖首次初始化与升级同步（复制几百 MB 文件）的耗时
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:3080/api/auth/status || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+
+    # 防止单文件日志写满磁盘
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  root_password:
+    # 从 compose 插值环境（.env 文件）的 ROOT_PASSWORD 生成 secret 文件
+    environment: ROOT_PASSWORD
+
+volumes:
+  dsh-home:
+  workspace:

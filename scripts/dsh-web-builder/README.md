@@ -1,0 +1,470 @@
+# DSH Web Docker 镜像构建与部署（scripts/dsh-web-builder）
+
+本子目录提供一套完整方案：用 GitHub Actions（`.github/workflows/build-dsh-web.yml`）构建「预装登录鉴权、Node / Go / Python 工具链与常用插件的 DeepSeek Harness（dsh）Web 镜像」，并配合 `docker-compose.yml` 在 Linux AMD64 / ARM64 内网服务器上部署。支持推送 GHCR 与导出离线镜像包（纯离线环境导入）两种产出方式。
+
+- 需求设计文档原稿的外部参考：见 `docs/dsh-web-docker-plan.md`（项目执行计划书 v1.0）
+- 镜像内容：`python:3.13-slim-bookworm` 基础镜像 + Node.js 26 + Go 1.27 + pnpm + Docker CLI（仅客户端）+ `@deepseek-ai/dsh` + 内置插件 `dsh-better-sidebar`、`dsh-web-startup-auth` + 可选额外插件
+- 运行时：非 root（uid/gid 1000 的 `dsh` 用户）运行 `dsh web --host 0.0.0.0 --port 3080`；数据卷 `/data`（`HOME=/data/home`、`DSH_HOME=/data/home/.dsh`）与工作区 `/workspace`
+
+## 目录结构
+
+```text
+scripts/dsh-web-builder/
+├── README.md                       # 本文件
+├── build.sh                        # 本机架构构建脚本（探测本机架构，只构建当前平台）
+├── docker/
+│   ├── Dockerfile                  # 镜像定义
+│   ├── entrypoint.sh               # 运行时入口：root 密码、卷初始化/升级同步、降权启动
+│   ├── install-plugins.sh          # 构建期解析并安装 dsh_extra_plugins
+│   ├── docker-compose.yml          # 部署用 Compose
+│   ├── .env.example                # 环境变量模板（全部变量 + 注释）
+│   └── .dockerignore
+├── scripts/
+│   ├── validate-inputs.sh          # workflow 输入校验、矩阵与元数据生成
+│   ├── check-latest-compat.sh      # dsh 版本兼容性预检（固定版本 / latest）
+│   ├── smoke-test.sh               # 11 项冒烟断言（workflow 与本地共用）
+│   ├── push-arch-tag.sh            # ghcr 模式：推送单架构标签
+│   ├── merge-manifest.sh           # ghcr 模式：合并多架构标签
+│   ├── pack-artifact.sh            # artifact 模式：导出离线镜像包
+│   └── check-upstream.sh           # 定时检查上游新版本（只开 Issue 提醒）
+└── docs/
+    └── dsh-web-docker-plan.md      # 项目执行计划书
+```
+
+对应的仓库级文件：`.github/workflows/build-dsh-web.yml`（工作流编排）、根目录 `.gitattributes`（强制 `*.sh` 使用 LF，Windows 检出后仍可构建）、根目录 `.gitignore`（忽略 `.env`）。
+
+---
+
+## 1. 最低版本要求
+
+| 项 | 要求 |
+|---|---|
+| Docker Engine | **20.10 及以上**（artifact 模式导出包会用 Docker 20.10 守护进程容器验证可导入）；建议 24+ |
+| Docker Compose | **v2**（使用 `docker compose` 子命令，不用旧的 `docker-compose`） |
+| 服务器架构 | Linux AMD64（`linux/amd64`）或 Linux ARM64（`linux/arm64`）；镜像 `platform` 必须与服务器架构一致 |
+| 磁盘 | 镜像约 1.5–2 GB（含 Node/Go/pnpm store），数据卷首次初始化还需几百 MB 副本空间 |
+
+服务器无需预装 Node / Go / Python，容器内已预装。
+
+## 2. 快速开始（部署到服务器）
+
+### 2.1 使用 GHCR 镜像
+
+```bash
+# 服务器上准备部署目录，放入仓库里的 scripts/dsh-web-builder/docker/docker-compose.yml 和 .env.example
+mkdir -p /opt/dsh-web && cd /opt/dsh-web
+cp /path/to/docker-compose.yml .
+cp /path/to/.env.example .env
+# 编辑 .env：至少设置 DSH_WEB_IMAGE（例如 ghcr.io/wl-xiang/dsh-web:latest）与 DSH_WEB_PLATFORM
+vi .env
+
+# 若镜像是私有包，先登录 GHCR（只读令牌，见第 6.3 节）
+# echo <PAT> | docker login ghcr.io -u <github用户名> --password-stdin
+
+docker compose up -d
+docker compose logs -f
+```
+
+### 2.2 使用离线镜像包（artifact 模式）
+
+Actions 构件下载后解压得到 `image-<arch>.tar.gz`、`docker-compose.yml`、`.env`、`README.md`、`SHA256SUMS`：
+
+```bash
+sha256sum -c SHA256SUMS
+docker load -i image-amd64.tar.gz     # 镜像带 dsh-web:local 标签，.env 已预填 DSH_WEB_IMAGE=dsh-web:local
+docker compose up -d
+```
+
+### 2.3 首次注册管理员（重要安全提示）
+
+浏览器打开 `http://<服务器IP>:3080/`，**立即**完成管理员注册，约定账号为 `dsh / dsh@1234`（仅约定，不写入任何文件）。
+
+> ⚠️ **注册完成前，任何能访问该地址的人都可以注册为管理员。** 首次启动后请先在本机完成注册，再把地址发给其他用户；注册成功后注册入口自动关闭，再次注册会被拒绝。
+> 可用 `curl http://127.0.0.1:3080/api/auth/status` 确认（`registered: true` 表示已注册）。
+
+登录后的使用步骤：在设置中配置模型 API Key → 在 `/workspace` 中新建项目 → 工具链（`node -v`、`go version`、`python3 --version`）已开箱可用。
+
+---
+
+## 3. GitHub Actions 使用说明
+
+工作流文件：`.github/workflows/build-dsh-web.yml`，显示名称 **Build DSH Web Image**。
+
+### 3.1 触发方式
+
+| 触发 | 说明 |
+|---|---|
+| `workflow_dispatch`（手动） | 仓库 **Actions → Build DSH Web Image → Run workflow**，在表单中选择/填写参数后运行 |
+| 推送 `w*` 标签 | 等价于全部使用默认参数（`dsh_version=0.3.0-rc.5`、无额外插件、`release_type=ghcr`、`platforms=linux/amd64`），并在合并标签阶段额外推送与被推送 Git 标签同名的镜像标签（例如推送 `w2026.12.27` → 镜像标签 `w2026.12.27`） |
+| `schedule` | 每周一 09:00（北京时间，UTC cron `0 1 * * 1`）检查上游 dsh 新版本，**只创建提醒 Issue，不构建** |
+
+### 3.2 输入参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 / 示例 |
+|---|---|---|---|---|
+| `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`latest`。默认值是维护者手动维护的固定版本（插件均声明适配的最高版本），**不是 `latest`**。选 `latest` 时先做兼容性预检，通过后安装 npm latest 对应的确切版本并固定进镜像 |
+| `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
+| `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
+| `platforms` | string | 是 | `linux/amd64` | 英文逗号分隔，只允许 `linux/amd64`、`linux/arm64`。例：`linux/amd64,linux/arm64`（双平台）；`linux/arm64`（仅 ARM64）。出现未知值直接失败 |
+
+> 平台参数用字符串而不是 `choice`：Actions 的 `choice` 不支持多选。由标签或定时触发时 `inputs` 为空，工作流已为每个参数写明回退默认值。
+
+### 3.3 每次运行做了什么
+
+1. **prepare**：校验输入 → 展开平台矩阵（AMD64 → `ubuntu-24.04`，ARM64 → 原生 ARM64 运行机 `ubuntu-24.04-arm`，不用 QEMU）→ **版本预检**：
+   - 固定版本：确认 npm 上存在该版本，且两个内置插件最新版本声明的适配范围包含它，否则立即失败；
+   - `latest`：解析 npm latest 实际版本并按 dsh 自身的 semver 语义（`includePrerelease`）比对两个内置插件的适配范围，不满足立即失败并提示等待插件适配或改用固定版本。
+2. **build-test**（每平台并行，互不取消）：buildx 构建本地镜像（GHA 层缓存，关闭 provenance/SBOM 附加清单以便旧版 Docker 导入）→ **冒烟测试 11 项断言**（`scripts/smoke-test.sh`，经映射端口从容器外发起请求）。
+3. 通过后按 `release_type` 产出：
+   - `ghcr` → 推送单架构标签 `<日期>-dsh<版本>-<架构>`；
+   - `artifact` → 导出离线镜像包并上传构件（保留 14 天）。
+4. **publish**（仅 ghcr，等所有平台都成功）：用 `docker buildx imagetools create` 合并出多架构标签。
+5. 任一断言失败 → 本次运行失败，并把容器日志作为 `smoke-logs-<arch>-<run_attempt>` 构件上传（保留 7 天）。
+
+### 3.4 产出物：ghcr 模式
+
+镜像名：`ghcr.io/<owner 转小写>/dsh-web`（本仓库即 `ghcr.io/wl-xiang/dsh-web`）。
+
+| 标签 | 何时推送 | 示例 |
+|---|---|---|
+| `<日期>-dsh<版本>-amd64` / `-arm64` | 每平台构建通过后先推单架构标签 | `20261227-dsh0.3.0-rc.5-amd64` |
+| `<日期>-dsh<版本>` | 所有平台成功后合并 | `20261227-dsh0.3.0-rc.5` |
+| `dsh-<版本>` | 同上 | `dsh-0.3.0-rc.5` |
+| `<git 短哈希>` | 同上（如构建触发 commit 有短哈希） | `a1b2c3d` |
+| `latest` | 本次构建**包含 AMD64** 时推送（双平台时 `latest` 是多架构清单；仅 AMD64 时是单架构） | `latest` |
+| `latest-arm64` | 本次构建**包含 ARM64** 时推送（供 ARM64 服务器固定引用，不会被只构建 AMD64 的 `latest` 覆盖） | `latest-arm64` |
+| `<Git 标签名>` | 仅在推送 `w*` 标签触发时 | `w2026.12.27` |
+
+- 如何找到产物：仓库首页右侧 **Packages → dsh-web**（或 Actions 运行记录页的 Summary / 日志）；只有推了 `latest` 的运行才会更新 `latest`，**只选 ARM64 时不会覆盖 `latest`**。
+- 部署到 AMD64 服务器：`.env` 里 `DSH_WEB_PLATFORM=linux/amd64`，`DSH_WEB_IMAGE=ghcr.io/wl-xiang/dsh-web:latest`（或某个固定日期标签）。
+- 部署到 ARM64 服务器：`DSH_WEB_PLATFORM=linux/arm64`，`DSH_WEB_IMAGE=ghcr.io/wl-xiang/dsh-web:latest-arm64`（或 `dsh-<版本>` / 日期标签，多架构清单会自动选对架构）。
+
+### 3.5 产出物：artifact 模式（离线镜像包）
+
+- 每个平台一份 Actions 构件：`dsh-web-artifact-<arch>-<日期>-dsh<版本>`（例：`dsh-web-artifact-amd64-20261227-dsh0.3.0-rc.5`），保留 **14 天**，在 Actions 运行记录页底部 **Artifacts** 区下载。
+- 解压后的目录内容：
+
+| 文件 | 说明 |
+|---|---|
+| `image-<arch>.tar.gz` | `docker save` 的镜像归档，镜像带 `dsh-web:local` 标签（同时保留构建时的原始标签）；导出前做过 `docker load` 回读校验，并在 CI 中额外启动 **Docker 20.10 守护进程容器**再 `docker load` 验证旧版本可导入 |
+| `docker-compose.yml` | 部署用 Compose（与仓库一致） |
+| `.env` | 已预填 `DSH_WEB_IMAGE=dsh-web:local` 与 `DSH_WEB_PLATFORM=linux/<arch>`，按需改端口等 |
+| `README.md` | 离线导入步骤说明 |
+| `SHA256SUMS` | 校验和（`sha256sum -c SHA256SUMS`） |
+
+离线导入步骤见 2.2 节。
+
+### 3.6 定时检查上游（只提醒）
+
+每周一 09:00（北京时间）运行 `scripts/check-upstream.sh`：读取 workflow 中 `dsh_version` 默认值，查询 npm 上的 dsh 版本与两个内置插件最新版本的适配范围，若存在「高于默认值且两个插件都已声明适配」的版本，且没有同内容的未关闭 Issue（标签 `dsh-upstream`），就创建一个提醒 Issue（含新版本号、插件适配范围、当前默认值与需要同步修改的三处位置）。**只提醒，不自动构建**；插件尚未适配的更高版本（如当前 `0.4.0-rc.1` 不被 auth 插件 `<0.4.0-0` 接受）不会触发误报。
+
+---
+
+## 4. 界面上的「重启」「停止」与在线升级插件
+
+镜像固定设置 `DSH_WEB_RESTART_MODE=exit`，Compose 默认 `restart: unless-stopped`：
+
+- **「重启」按钮（设置 → 远程&认证 → 更新与服务 / 日志）**：进程以退出码 75 退出，Docker 按 `unless-stopped` 把容器重新拉起，服务恢复健康，新进程输出仍进入 `docker logs`（冒烟测试断言 11 已验证）。不要改成插件默认的自重启模式，否则新进程会脱离容器主进程、日志不再进入 `docker logs`。
+- **「停止」按钮**：只会让容器退出后被 `unless-stopped` 立刻重新拉起，**无法保持停止**。若需要“停止后保持停止”，把 `docker-compose.yml` 里的 `restart` 改成 `on-failure` 再 `docker compose up -d`；注意该策略下 Docker 守护进程重启后不会自动恢复容器。也可以直接用 `docker compose stop` 停止容器。
+- **界面里在线升级/安装的插件**：写在数据卷的 profile 里，镜像升级触发同步时，插件相关文件（`node_modules`、`package.json`、`pnpm-lock.yaml`）会按新镜像**还原**，即界面上装的/升级的插件被覆盖回镜像内版本；用户配置 `cordis.patch.yml` 与 `pnpm-workspace.yaml` 保留。需要通过镜像长期保留的插件请用 `dsh_extra_plugins` 写进镜像。
+
+## 5. 变量说明
+
+### 5.1 运行时变量（`.env` / compose 插值）
+
+复制 `docker/.env.example` 为 `.env` 使用。**值包含 `$`、`#`、空格等特殊字符时**：`$` 写成 `$$`，或用单引号包裹整个值（例如 `ROOT_PASSWORD='Abc$123#x'`）。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `DSH_WEB_IMAGE` | `ghcr.io/your-org/dsh-web:latest`（必填） | 镜像地址；离线包为 `dsh-web:local` |
+| `DSH_WEB_PORT` | `3080` | 宿主机端口（映射到容器内 3080） |
+| `DSH_WEB_PLATFORM` | `linux/amd64` | `linux/amd64` 或 `linux/arm64`，必须与服务器架构一致 |
+| `ROOT_PASSWORD` | 空 | 容器 root 密码（仅用于容器内 `su`/运维）；为空时 root 被锁定（`passwd -l root`）。经 compose `secrets` 以文件挂载到 `/run/secrets/root_password`，**不进入容器环境变量**，`docker exec` 进去也看不到 |
+| `TZ` | `Asia/Shanghai` | 时区 |
+| `NODE_EXTRA_CA_CERTS` | 空 | 内网自签 CA 证书在容器内的路径（Node 不读系统证书库；需自行把证书挂载进容器） |
+| `DSH_TRUSTED_HOSTS` | 空 | 追加到 dsh Host 信任列表的地址（逗号分隔，如 `192.168.1.10,dsh.example.com`）。经宿主机 IP/域名/反向代理访问出现 403 `forbidden` 时填写 |
+| `DSH_PUBLIC_URL` | 空 | 对外访问地址（经反向代理/HTTPS 时填写），如 `https://dsh.example.com/` |
+| `DSH_WEB_RESTART_MODE` | `exit` | 固定为退出码托管模式；不建议改 |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 空 | 出网代理 |
+| `NPM_CONFIG_REGISTRY` / `PIP_INDEX_URL` / `GOPROXY` | 空 | 内网包源，默认全部留空、不自动配置，由使用者按需填写 |
+| `DOCKER_GID` | 空 | 挂载 `docker.sock` 时，把 dsh 用户加入的宿主机 docker 组 gid（`stat -c '%g' /var/run/docker.sock`） |
+
+镜像内置默认环境变量（一般无需覆盖）：`HOME=/data/home`、`DSH_HOME=/data/home/.dsh`、`npm_config_store_dir=/opt/pnpm/store`、`DSH_WEB_RESTART_MODE=exit`、`DSH_TELEMETRY_DISABLED=1`、`NO_UPDATE_NOTIFIER=1`、`npm_config_update_notifier=false`、`LANG=C.UTF-8`、`TZ=Asia/Shanghai`。
+
+### 5.2 镜像构建参数（Dockerfile ARG）
+
+| 构建参数 | 默认值 | 说明 |
+|---|---|---|
+| `BASE_IMAGE` | `python:3.13-slim-bookworm` | 基础镜像（本地访问 Docker Hub 困难时可传镜像站地址） |
+| `NODE_VERSION` | `26.15.1` | Node 官方二进制包版本（dsh 要求 ≥ 26.13.1 或 ^24.22.3） |
+| `GO_VERSION` | `1.27.5` | Go 官方二进制包版本 |
+| `PNPM_VERSION` | `12.31.0` | `dsh plugin` 的依赖 |
+| `DOCKER_CLI_VERSION` | `29.10.2` | Docker CLI 静态包版本（仅客户端） |
+| `NODE_DIST_MIRROR` | `https://nodejs.org/dist` | Node 下载源 |
+| `GO_DL_MIRROR` | `https://go.dev/dl` | Go 下载源 |
+| `DOCKER_CLI_MIRROR` | `https://download.docker.com/linux/static/stable` | Docker CLI 下载源（如 `https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/static/stable`） |
+| `NODE_SHA256_AMD64` / `NODE_SHA256_ARM64` | 实际校验值 | Node 安装包 SHA256（升级 Node 版本时同步更新） |
+| `GO_SHA256_AMD64` / `GO_SHA256_ARM64` | 实际校验值 | Go 安装包 SHA256 |
+| `DSH_VERSION` | `0.3.0-rc.5` | dsh 版本；传空字符串表示 `@latest`（workflow 始终传入预检解析后的确切版本） |
+| `DSH_LABEL_VERSION` | `0.3.0-rc.5` | 写入镜像标签 `dsh.version` 的版本号 |
+| `SIDEBAR_VERSION` | `0.36.0` | 内置插件 `dsh-better-sidebar` 版本（精确固定） |
+| `AUTH_PLUGIN_VERSION` | `0.2.2` | 内置插件 `dsh-web-startup-auth` 版本（精确固定） |
+| `DSH_EXTRA_PLUGINS` | 空 | 英文逗号分隔的额外插件规格（仅作为环境变量由 `install-plugins.sh` 读取，不拼进 shell 命令） |
+| `PLUGIN_INSTALL_TIMEOUT` | `900` | 单个额外插件安装超时秒数 |
+
+镜像内信息文件：`/opt/dsh-image/build-info.json`（dsh/node/go/python 版本、内置插件版本、额外插件规格、架构、构建时间）、`/opt/dsh-image/golden-sync-stamp`（同步标记：dsh 版本、Node 主版本、插件列表）；自定义镜像标签 `dsh.version`、`dsh.plugins`，OCI 标签 `org.opencontainers.image.*`（title/description/source/revision）。
+
+apt 已安装的常用工具：`ca-certificates curl wget git openssh-client unzip zip bzip2 xz-utils jq tzdata build-essential pkg-config gosu tini passwd less procps vim-tiny nano file rsync lsof tree iproute2`（另有 `tini`、`gosu`、`bash`）。
+
+## 6. 构建、分发与离线导入
+
+### 6.1 本机构建
+
+```bash
+cd <仓库根目录>
+bash scripts/dsh-web-builder/build.sh --tag dsh-web:local
+# 可选参数：
+#   --version 0.3.0-rc.5        指定 dsh 版本（默认读 Dockerfile）
+#   --plugins "pkg-a@1.0.0"     额外插件
+#   --base-image <镜像地址>     替换基础镜像（内网/镜像站）
+#   --docker-cli-mirror <地址>  替换 Docker CLI 下载源
+# build.sh 会探测本机架构（Linux/macOS 用 uname），只构建本机对应平台；
+# Windows 建议在 Git Bash / WSL 中执行，且自定义构建参数需通过环境变量传入，例如：
+#   BASE_IMAGE=docker.m.daocloud.io/library/python:3.13-slim-bookworm \
+#   DOCKER_CLI_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/static/stable \
+#   bash scripts/dsh-web-builder/build.sh --tag dsh-web:local
+```
+
+冒烟测试（需要 Docker 可用，脚本内全部用 `docker run/exec`）：
+
+```bash
+IMAGE=dsh-web:local bash scripts/dsh-web-builder/scripts/smoke-test.sh
+```
+
+脚本文件必须保持 LF 换行（仓库 `.gitattributes` 已强制 `*.sh text eol=lf`）。
+
+### 6.2 推送到 GHCR（本地构建产物）
+
+```bash
+echo <带 write:packages 的 PAT> | docker login ghcr.io -u <github用户名> --password-stdin
+docker tag dsh-web:local ghcr.io/wl-xiang/dsh-web:dsh-0.3.0-rc.5
+docker push ghcr.io/wl-xiang/dsh-web:dsh-0.3.0-rc.5
+```
+
+### 6.3 私有镜像包的公开 / 拉取
+
+- **设为公开**（匿名可拉取）：GitHub → 个人/组织 **Packages** → 找到 `dsh-web` → **Package settings → Change visibility → Public**。默认新包为私有。
+- **保持私有、服务器用只读令牌拉取**：生成仅勾选 `read:packages` 的 classic PAT（或 fine-grained 的 Packages: Read），然后在服务器：
+
+```bash
+echo <只读令牌> | docker login ghcr.io -u <github用户名> --password-stdin
+docker compose pull && docker compose up -d
+```
+
+### 6.4 离线导入
+
+见 2.2 节；内网服务器无外网时，只需把 artifact 构件整个目录拷入，`docker load` 不需要任何网络。
+
+## 7. 备份、恢复、升级与回滚
+
+> ⚠️ 备份文件包含**模型 API Key 与账号凭据**（`/data/home/.dsh/web-auth.json` 等），必须妥善保管、限制访问。
+> 备份正在运行的容器时，**先停止容器再复制卷**，保证会话数据库等文件完整。
+
+卷名为 `<compose 项目名>_dsh-home` 与 `<compose 项目名>_workspace`（在部署目录下默认项目名即目录名，可用 `docker volume ls` 查看）。
+
+### 7.1 备份
+
+```bash
+cd /opt/dsh-web
+docker compose stop
+docker run --rm -v "$(basename "$PWD")_dsh-home:/data:ro" -v "$PWD:/backup" alpine \
+  tar czf "/backup/dsh-home-$(date +%F).tar.gz" -C /data .
+docker run --rm -v "$(basename "$PWD")_workspace:/workspace:ro" -v "$PWD:/backup" alpine \
+  tar czf "/backup/dsh-workspace-$(date +%F).tar.gz" -C /workspace .
+docker compose start
+```
+
+### 7.2 恢复
+
+```bash
+docker compose stop
+docker run --rm -v "$(basename "$PWD")_dsh-home:/data" -v "$PWD:/backup" alpine \
+  sh -c 'rm -rf /data/* /data/.[!.]* 2>/dev/null; tar xzf /backup/dsh-home-2026-12-27.tar.gz -C /data'
+docker compose start
+# 卷内文件属主若异常，entrypoint 启动时会自动把 /data 修正为 dsh(1000)
+```
+
+### 7.3 升级
+
+1. 先按 7.1 **备份**。
+2. 拉取/导入新镜像：`.env` 中 `DSH_WEB_IMAGE` 改为新标签（或 `docker load` 新的离线包，仍为 `dsh-web:local`），然后 `docker compose up -d`（ghcr 需先 `docker compose pull`）。
+3. 启动时 entrypoint 检测到同步标记（dsh 版本 / 插件列表 / Node 主版本）与镜像不一致，会：
+   - 把现有 `/data/home/.dsh/profiles/web` 备份为 `web.bak-<时间戳>`（最多保留最近 2 份）；
+   - 只同步插件相关文件：`node_modules/`、`package.json`、`pnpm-lock.yaml`（若存在，替换为镜像的新版本）；
+   - **保留** `cordis.patch.yml`（用户补丁层）、`pnpm-workspace.yaml`，以及会话、凭据、日志、`/data/home` 下其他内容。
+4. 升级后检查 `docker compose logs` 与设置页确认正常；首次同步会复制几百 MB 文件，启动宽限期在 healthcheck 的 `start_period: 180s` 内。
+
+### 7.4 回滚
+
+- **镜像回滚**：把 `.env` 的 `DSH_WEB_IMAGE` 改回旧标签（例如 `ghcr.io/wl-xiang/dsh-web:20261220-dsh0.3.0-rc.4` 或旧离线包 `docker load`），`docker compose up -d`；entrypoint 会把 profile 再次同步回旧镜像的插件版本，并产生新的 `web.bak-<ts>`。
+- **数据不兼容时**：若新版本改写了会话/配置数据导致旧版本无法读取，停止容器并用 7.1 的备份整体恢复卷；另外 `/data/home/.dsh/profiles/web.bak-<ts>` 里有升级前的 profile 副本，可手动替换回 `profiles/web`（先停容器）。
+- **profile 回退细节**：`web.bak-*` 保留最近 2 份，旧备份超出后会被自动清理。
+
+## 8. 修改密码与重置
+
+- **修改用户名/密码**：登录后进入设置 → **远程&认证 → 账号与安全**。修改会轮换会话密钥，**所有已登录的浏览器都需要重新登录**。
+- **忘记密码 / 重置**（容器内执行，指定 `-u dsh` 以保持文件属主正确）：
+
+```bash
+docker compose exec -u dsh dsh-web dsh --profile web auth-reset --username dsh --password '新的密码@123'
+# 只改密码：dsh --profile web auth-reset --password '...'
+# 该命令只能修改已有账号，不能用于首次创建账号；重置后同样会让所有会话失效
+```
+
+- **修改 root 密码**：修改 `.env` 中 `ROOT_PASSWORD` 后 `docker compose up -d --force-recreate`（secret 文件内容随 `.env` 重建；不重建容器不会生效）。
+- 首次创建管理员只需在浏览器访问首页按提示注册；若注册被误操作，可停容器删除 `/data/home/.dsh/web-auth.json` 后重启重新注册（会话与其它数据不受影响）。
+
+## 9. 反向代理参考配置（仅示例）
+
+要求：**必须保留真实的 `Host`**（绝不能改写成 `127.0.0.1`，否则 dsh 判定为“本机回环”而免登录放行全部流量）；必须支持 WebSocket 升级与长连接（侧边栏终端、实时输出依赖它）；放宽上传大小限制。
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name dsh.example.com;
+
+    ssl_certificate     /etc/nginx/certs/dsh.example.com.crt;
+    ssl_certificate_key /etc/nginx/certs/dsh.example.com.key;
+
+    # 文件上传/附件可能较大
+    client_max_body_size 512m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3080;
+        # 保留浏览器发来的真实 Host（含端口），不要改成 127.0.0.1
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket 升级（终端、实时输出）
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # 长连接与流式输出
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+}
+```
+
+配套 `.env`（经反向代理访问时）：
+
+```dotenv
+DSH_TRUSTED_HOSTS=dsh.example.com
+DSH_PUBLIC_URL=https://dsh.example.com/
+```
+
+- **出现 403 `forbidden`**：说明请求的 `Host` 不在 dsh 信任列表内（dsh 只自动信任容器自身网卡的地址与 `--trusted-host`/`DSH_TRUSTED_HOSTS` 列出的地址）。把实际访问使用的地址（域名或宿主机 IP，不含端口）填入 `DSH_TRUSTED_HOSTS`（逗号分隔多个）后 `docker compose up -d` 重建容器。
+- dsh 的登录限流按客户端 IP 计算且不信任 `X-Forwarded-For`：经过反向代理后所有用户共用同一个限流计数，一人输错多次可能让所有人暂时无法登录（每 IP 10 分钟内 5 次失败锁定 30 秒，另有全局退避）。
+- 明文 HTTP 下凭据可被同网段嗅探；面向多用户使用请务必前置 HTTPS（本方案不负责 HTTPS 终止，由内网现有设施负责）。
+
+## 10. 遥测与联网
+
+镜像默认关闭遥测与更新提醒：`DSH_TELEMETRY_DISABLED=1`、`NO_UPDATE_NOTIFIER=1`、`npm_config_update_notifier=false`。内网环境不建议打开。如需打开遥测，在 `.env` 对应变量中覆盖为 `0` 并在 compose 的 `environment` 中加一行（当前 compose 未直接暴露该变量，默认沿用镜像值）。
+
+## 11. 挂载 docker.sock 与宿主机目录
+
+### 11.1 挂载 docker.sock（不默认开启）
+
+> ⚠️ **风险**：把 `/var/run/docker.sock` 挂载进容器，等同于授予容器内进程（包括 Agent）**宿主机 root 权限**，Agent 可以创建特权容器、读写宿主机文件。仅在明确需要“容器内使用宿主机 Docker”且接受该风险时开启，并配合宿主机防火墙限制出站。
+
+配套做法：先取消 `docker-compose.yml` 里 `docker.sock` 挂载的注释，再在 `.env` 设置 `DOCKER_GID` 为宿主机 docker 组的 gid（`stat -c '%g' /var/run/docker.sock`），entrypoint 会把 `dsh` 用户加入该组，否则 `dsh` 用户无权访问 socket：
+
+```bash
+# .env
+DOCKER_GID=999
+```
+
+```yaml
+# docker-compose.yml → volumes 追加
+- /var/run/docker.sock:/var/run/docker.sock
+```
+
+### 11.2 把工作区改为宿主机目录
+
+取消 `docker-compose.yml` 里挂载宿主机目录的注释：
+
+```yaml
+volumes:
+  - dsh-home:/data
+  - /srv/dsh/workspace:/workspace
+```
+
+宿主机目录的属主必须是 uid/gid 1000（或先 `chown -R 1000:1000 /srv/dsh/workspace`）；entrypoint 启动时会尽量把 `/data` 属主修正为 dsh，但不会递归改 `/workspace` 下大量文件的所有权，属主不对会导致 Agent 无法写入。
+
+## 12. 版本适配表与默认值维护
+
+当前版本事实（核实于 2026-12-27）：
+
+| 组件 | 默认版本 | 适配范围 | 说明 |
+|---|---|---|---|
+| `@deepseek-ai/dsh` | `0.3.0-rc.5` | — | 两个内置插件均已声明适配的最高 dsh 版本；这是 workflow `dsh_version` 的默认值（手动维护的固定值） |
+| `dsh-better-sidebar` | `0.36.0` | `engines.dsh: >=0.3.0-rc.1 <0.4.0` | 内置插件 |
+| `dsh-web-startup-auth` | `0.2.2` | `peer @deepseek-ai/dsh: >=0.1.7-rc.1 <0.4.0-0` | 内置插件，提供登录鉴权 |
+| Node.js | `26.15.1` | dsh engines: `^24.22.3 \|\| >=26.13.1` | LTS |
+| Go | `1.27.5` | — | |
+| Python | `3.13` | — | 基础镜像自带 |
+| pnpm | `12.31.0` | — | `dsh plugin` 依赖 |
+
+npm 上已有更高版本（例如 `next` 通道的 `0.4.0-rc.1`），但内置插件尚未声明适配，因此**没有**纳入默认值。
+
+**默认值的维护方法**（平时不需要任何自动更新，由维护者手动维护）：
+
+1. workflow：`.github/workflows/build-dsh-web.yml` 中 `dsh_version` 的 `options` 与 `default`，以及 `prepare` 步骤环境变量 `DSH_DEFAULT_VERSION`；
+2. Dockerfile：`DSH_VERSION`、`DSH_LABEL_VERSION`、`SIDEBAR_VERSION`、`AUTH_PLUGIN_VERSION` 默认值（以及 `validate-inputs.sh`、`check-upstream.sh` 内的兜底默认值）；
+3. 本 README 的版本适配表。
+
+变更后按 `AGENTS.md` 用 `gh workflow run build-dsh-web.yml` 触发一次构建并跑冒烟测试确认。每周定时检查会在出现「插件已声明适配且高于默认值」的新版本时自动开 Issue（标签 `dsh-upstream`）提醒前移。
+
+## 13. 已知限制
+
+- **单管理员、单实例**：所有用户共用一个账号和同一个 `/workspace`，会话互相可见；只支持单实例部署，多用户隔离与按用户划分工作区不在范围内。
+- 修改用户名/密码会轮换会话密钥，**所有登录用户都会被强制重新登录**。
+- 经反向代理后所有用户共享同一个登录限流计数（dsh 不信任 `X-Forwarded-For`）。
+- 明文 HTTP 传输，凭据可被同网段嗅探；面向多人使用必须前置 HTTPS 反向代理，且代理必须保留真实 `Host`。
+- 镜像升级会**重置通过界面在线安装/升级的插件**为镜像内版本（用户 `cordis.patch.yml` 保留）。
+- 容器内的 Agent 可以访问服务器所在网络（除非使用 `--network none` 运行），建议在宿主机防火墙上限制出站。
+- 容器内的 Agent 与 dsh 使用**同一个系统用户**，能读取 dsh 自身的数据目录（含模型 API Key 与账号凭据）。不要让它处理不可信内容，否则应另行启用 dsh 的沙箱能力。
+- 共用账号意味着所有登录用户都能看到并使用同一个模型 API Key。
+- 首次启动后、管理员注册完成前，任何能访问到服务的人都可以注册为管理员。
+- `docker.sock` 默认不挂载；开启即等于授予宿主机 root 权限（见第 11 节）。
+- 界面「停止」按钮在 `restart: unless-stopped` 下不能保持停止（见第 4 节）。
+
+## 14. 故障排查
+
+| 现象 | 排查与处理 |
+|---|---|
+| 启动日志出现 `skipped` | 有插件因版本不兼容被跳过：`docker compose logs dsh-web \| grep -i skipped`，按日志里的适配范围调整 `dsh_version` / 插件版本后重建镜像 |
+| 容器一直 `unhealthy` / 启动很久 | 首次初始化或升级同步要复制几百 MB profile，`start_period: 180s` 内属正常；超过后看 `docker compose logs`，确认 `/data` 卷空间充足、属主正常 |
+| 访问返回 **403 `forbidden`** | Host 不在信任列表：把实际访问的域名/宿主机 IP 写入 `.env` 的 `DSH_TRUSTED_HOSTS`（逗号分隔）后 `docker compose up -d`；反向代理需保留真实 `Host`（`proxy_set_header Host $http_host;`） |
+| 端口已被占用 | 修改 `.env` 的 `DSH_WEB_PORT`（宿主机端口）后 `docker compose up -d` |
+| 容器反复重启、日志有退出码 75 | 这是 `DSH_WEB_RESTART_MODE=exit` 的约定退出码：界面点了重启或进程异常退出；检查日志确认是否恢复 |
+| `docker exec` 里看不到 `ROOT_PASSWORD` | 预期行为：密码经 secret 文件挂载（`/run/secrets/root_password`），不进环境变量；root 密码是用 `chpasswd` 设置的 |
+| `docker compose up` 报 `DSH_WEB_IMAGE` 必填 | 未创建 `.env` 或未填写 `DSH_WEB_IMAGE`：`cp .env.example .env` 并填写 |
+| `exec format error` / 平台不匹配 | 镜像架构与服务器不一致：`.env` 的 `DSH_WEB_PLATFORM` 改为服务器架构（`uname -m`：`x86_64`→`linux/amd64`，`aarch64`→`linux/arm64`）并重新拉取/导入对应架构镜像 |
+| 登录后终端/实时输出断连 | 反向代理未开启 WebSocket 升级或读超时过短（见第 9 节） |
+| 镜像内自签证书访问失败 | Node 不读系统证书库：把 CA 证书挂载进容器并在 `.env` 设置 `NODE_EXTRA_CA_CERTS=<容器内证书路径>` |
+| 构建时 `dsh plugin add` 卡住 | 给 `PLUGIN_INSTALL_TIMEOUT` 设合理值；内网源慢可在构建参数中传 `NPM_CONFIG_REGISTRY` 等 |
+| 忘记管理员密码 | 见第 8 节 `auth-reset` 命令 |
+| 构建缓存导致看不到最新内容 | workflow 使用 GHA 层缓存但插件层在 dsh 层之后，默认版本变更会改变 ARG 使缓存失效；仍异常时重新运行 workflow |
+
+## 15. 本地验证与自检清单
+
+- 本机构建：`bash scripts/dsh-web-builder/build.sh --tag dsh-web:local`
+- 冒烟测试：`IMAGE=dsh-web:local bash scripts/dsh-web-builder/scripts/smoke-test.sh`（11 项断言见 `scripts/dsh-web-builder/docs/dsh-web-docker-plan.md` 阶段 4）
+- 输入校验本地试跑：`INPUT_PLATFORMS="linux/amd64,linux/arm64" INPUT_RELEASE_TYPE=ghcr bash scripts/dsh-web-builder/scripts/validate-inputs.sh`
+- Compose 校验：`docker compose -f scripts/dsh-web-builder/docker/docker-compose.yml config`（需要同目录有 `.env`）
+- Workflow：修改后按 `AGENTS.md` 用 `gh workflow run build-dsh-web.yml --ref <分支> -f ...` 触发并跟踪到全绿

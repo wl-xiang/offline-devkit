@@ -1,0 +1,9 @@
+# 构建上下文只需要 Dockerfile 与两个构建期脚本，其余内容不进上下文
+.git
+.git*
+.github
+*.md
+.env
+.env.*
+docker-compose.yml
+.dockerignore

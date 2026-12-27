@@ -1,0 +1,7 @@
+# Shell 脚本强制使用 LF 换行：仓库在 Windows 上检出后，CRLF 会让脚本报
+# "找不到解释器"（bad interpreter）而无法执行。
+*.sh text eol=lf
+
+# 容器相关脚本同样按 LF 处理（即使不带 .sh 后缀）
+scripts/dsh-web-builder/docker/entrypoint.sh text eol=lf
+scripts/dsh-web-builder/docker/install-plugins.sh text eol=lf
