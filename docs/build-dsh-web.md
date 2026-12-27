@@ -1,0 +1,55 @@
+# Build DSH Web Image（DSH Web Docker 镜像构建）
+
+`Build DSH Web Image`（`.github/workflows/build-dsh-web.yml`）构建可暴露到公网并强制登录鉴权的 DeepSeek Harness（dsh）Web Docker 镜像：基于 `python:3.13-slim-bookworm`，预装 Node.js 26、Go 1.27、pnpm、Docker CLI（仅客户端）与内置插件（`dsh-better-sidebar`、`dsh-web-startup-auth`），支持追加额外插件，产出可推送到 GHCR 或导出为离线镜像包（artifact），配合 Compose 在 Linux AMD64 / ARM64 服务器部署。
+
+> 部署、变量表、备份恢复与升级回滚、修改/重置密码、反向代理参考配置、已知限制与故障排查，见 **[scripts/dsh-web-builder/README.md](../scripts/dsh-web-builder/README.md)**；设计与实测复核记录见 [scripts/dsh-web-builder/docs/dsh-web-docker-plan.md](../scripts/dsh-web-builder/docs/dsh-web-docker-plan.md)。
+
+## 触发方式
+
+- **手动**：**Actions** → **Build DSH Web Image** → **Run workflow**，填写参数后运行。
+- **标签**：推送 `w*` 标签（如 `w2026.12.27`）等价于使用默认输入构建，并额外推送同名镜像标签。
+- **定时**：每周一 09:00（北京时间，cron `0 1 * * 1`）检查 npm 上是否存在「高于默认值且内置插件均已声明适配」的 dsh 新版本，如有则创建 `dsh-upstream` 标签的 Issue 提醒维护者前移默认值；只提醒，不自动构建。
+
+## 触发参数（Inputs）
+
+| 参数 | 必填 | 取值 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `dsh_version` | 是 | `0.3.0-rc.5` / `latest` | `0.3.0-rc.5` | 手动维护的固定默认值（内置插件均已适配的最高版本），**不是 `latest`**；选择 `latest` 时构建前会做兼容性预检，通过后按解析到的确定版本构建 |
+| `dsh_extra_plugins` | 否 | 文本 | 空 | 英文逗号分隔的额外插件规格，内容即 `dsh plugin --profile web add` 后面的部分，例如 `pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git` |
+| `release_type` | 是 | `ghcr` / `artifact` | `ghcr` | `ghcr` 推送到 GitHub Container Registry；`artifact` 导出离线镜像包作为 Artifact（保留 14 天） |
+| `platforms` | 是 | `linux/amd64` / `linux/arm64` 及逗号分隔组合 | `linux/amd64` | 目标平台列表，例如 `linux/amd64,linux/arm64` |
+
+## 流水线阶段
+
+1. **校验输入与版本预检**：`scripts/dsh-web-builder/scripts/validate-inputs.sh`、`check-latest-compat.sh`，解析 dsh 版本、生成平台矩阵与构建摘要。
+2. **按架构构建 + 冒烟测试**：在对应原生 runner（`ubuntu-24.04` / `ubuntu-24.04-arm`）构建镜像，运行 `smoke-test.sh` 验证工具链版本、首次注册/登录/鉴权、Host 围栏、离线启动、非 root 运行、重启恢复等；失败时上传容器日志。
+3. **产出**：
+   - `release_type=ghcr`：推送单架构镜像到 `ghcr.io/<owner>/dsh-web`，全部平台成功后由 `publish` 任务合并多架构标签；
+   - `release_type=artifact`：`pack-artifact.sh` 导出离线镜像包（含 `image-<arch>.tar.gz`、`docker-compose.yml`、预填的 `.env`、`README.md`、`SHA256SUMS`），并用 Docker 20.10 容器验证旧版 Docker 也能导入。
+
+## 产物与部署入口
+
+- **GHCR**：在仓库 **Packages** 获取 `ghcr.io/<owner>/dsh-web:<标签>`。
+- **离线镜像包（Artifact）**：在运行页 **Artifacts** 下载 `dsh-web-artifact-<arch>-<date>-dsh<version>`，解压后按包内 `README.md` 执行 `sha256sum -c SHA256SUMS`、`docker load -i image-<arch>.tar.gz`、编辑 `.env` 后 `docker compose up -d`。
+- **重要**：`.env` 中的 `DSH_TRUSTED_HOSTS` 为必填项，需填写浏览器实际访问用的服务器 IP/域名（逗号分隔、不含端口）；dsh 只自动信任容器自身网卡地址，不设置时通过宿主机 IP 或域名访问会返回 403 `forbidden`。
+- **首次访问**：浏览器打开 `http://<服务器IP>:<端口>/`，**立即**注册管理员账号（约定 `dsh / dsh@1234`）；注册完成前任何能访问该地址的人都可以注册为管理员。
+
+## 本地构建（可选）
+
+`scripts/dsh-web-builder/build.sh` 会探测本机架构，只构建本机对应平台，可在有 Docker 的 Linux / macOS / WSL / Git Bash 中运行：
+
+```bash
+bash scripts/dsh-web-builder/build.sh --tag dsh-web:local
+# 自定义 dsh 版本与额外插件
+bash scripts/dsh-web-builder/build.sh --version 0.3.0-rc.5 --plugins "pkg-a@1.0.0"
+```
+
+国内网络可通过环境变量替换基础镜像与 Docker CLI 下载源：
+
+```bash
+BASE_IMAGE=docker.m.daocloud.io/library/python:3.13-slim-bookworm \
+DOCKER_CLI_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/static/stable \
+bash scripts/dsh-web-builder/build.sh --tag dsh-web:local
+```
+
+完整说明见 [scripts/dsh-web-builder/README.md](../scripts/dsh-web-builder/README.md)。
