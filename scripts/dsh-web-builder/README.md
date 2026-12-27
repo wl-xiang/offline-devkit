@@ -70,14 +70,17 @@ docker compose logs -f
 
 ### 2.2 使用离线镜像包（artifact 模式）
 
-Actions 构件下载后解压得到 `image-<arch>.tar.gz`、`docker-compose.yml`、`.env`、`README.md`、`SHA256SUMS`：
+Actions 构件下载后解压，得到 `dist/`（内含镜像归档 `dsh-web-dsh<版本>-linux-<架构>.tgz` 与 `load.sh`、`clear.sh`）以及 `docker-compose.yml`、`.env`、`README.md`、`SHA256SUMS`：
 
 ```bash
 sha256sum -c SHA256SUMS
-docker load -i image-amd64.tar.gz     # 镜像带 dsh-web:local 标签，.env 已预填 DSH_WEB_IMAGE=dsh-web:local
+bash dist/load.sh      # 加载镜像 dsh-web:<版本>-<架构>（如 dsh-web:0.3.0-rc.5-amd64），.env 已预填 DSH_WEB_IMAGE
 # 编辑 .env：把 DSH_TRUSTED_HOSTS 设为实际访问用的服务器 IP 或域名（否则浏览器访问返回 403 forbidden）
 docker compose up -d
+docker compose logs -f
 ```
+
+清除镜像：`docker compose down` 后执行 `bash dist/clear.sh`（仅删除对应镜像，不删除数据卷）。
 
 ### 2.3 首次注册管理员（重要安全提示）
 
@@ -146,17 +149,33 @@ docker compose up -d
 ### 3.5 产出物：artifact 模式（离线镜像包）
 
 - 每个平台一份 Actions 构件：`dsh-web-artifact-<arch>-<日期>-dsh<版本>`（例：`dsh-web-artifact-amd64-20261227-dsh0.3.0-rc.5`），保留 **14 天**，在 Actions 运行记录页底部 **Artifacts** 区下载。
-- 解压后的目录内容：
+- 解压后的目录结构：
+
+```text
+.
+├── README.md                  # 离线导入步骤说明
+├── docker-compose.yml         # 部署用 Compose（与仓库一致）
+├── .env                       # 已预填 DSH_WEB_IMAGE=<镜像引用> 与 DSH_WEB_PLATFORM=linux/<arch>
+├── SHA256SUMS                 # 校验和（含 dist/ 下文件，sha256sum -c SHA256SUMS）
+└── dist/
+    ├── dsh-web-dsh<版本>-linux-<arch>.tgz   # 离线镜像归档
+    ├── load.sh                # 一键加载同目录 tgz（镜像引用与文件名已写死在脚本内）
+    └── clear.sh               # 一键清除对应镜像（不会删除容器与数据卷）
+```
 
 | 文件 | 说明 |
 |---|---|
-| `image-<arch>.tar.gz` | `docker save` 的镜像归档，镜像带 `dsh-web:local` 标签（同时保留构建时的原始标签）；导出前做过 `docker load` 回读校验，并在 CI 中额外启动 **Docker 20.10 守护进程容器**再 `docker load` 验证旧版本可导入 |
+| `dist/dsh-web-dsh<版本>-linux-<arch>.tgz` | `docker save` 的镜像归档（内含镜像 `dsh-web:<版本>-<架构>`，如 `dsh-web:0.3.0-rc.5-amd64`）；导出前做过 `docker load` 回读校验，并在 CI 中额外启动 **Docker 20.10 守护进程容器**再 `docker load` 验证旧版本可导入 |
+| `dist/load.sh` | 自动加载同级目录的镜像归档并校验镜像 `dsh-web:<版本>-<架构>` 已存在 |
+| `dist/clear.sh` | 删除镜像 `dsh-web:<版本>-<架构>`；若有容器（含已停止）仍在使用该镜像会提示先用 `docker compose down` 移除容器 |
 | `docker-compose.yml` | 部署用 Compose（与仓库一致） |
-| `.env` | 已预填 `DSH_WEB_IMAGE=dsh-web:local` 与 `DSH_WEB_PLATFORM=linux/<arch>`，按需改端口等 |
-| `README.md` | 离线导入步骤说明 |
-| `SHA256SUMS` | 校验和（`sha256sum -c SHA256SUMS`） |
+| `.env` | 已预填 `DSH_WEB_IMAGE=dsh-web:<版本>-<架构>` 与 `DSH_WEB_PLATFORM=linux/<arch>`，按需改端口、`DSH_TRUSTED_HOSTS` 等 |
+| `README.md` | 离线导入与首次访问步骤说明 |
+| `SHA256SUMS` | 所有文件的校验和（`sha256sum -c SHA256SUMS`） |
 
 离线导入步骤见 2.2 节。
+
+> Actions 运行页的 **Summary** 会给出本次构建的参数、产物名称、镜像引用、包内结构与 4 步部署命令；artifact 模式下包内结构与该摘要一致。
 
 ### 3.6 定时检查上游（只提醒）
 
@@ -180,7 +199,7 @@ docker compose up -d
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `DSH_WEB_IMAGE` | `ghcr.io/your-org/dsh-web:latest`（必填） | 镜像地址；离线包为 `dsh-web:local` |
+| `DSH_WEB_IMAGE` | `ghcr.io/your-org/dsh-web:latest`（必填） | 镜像地址；离线部署包为 `dsh-web:<dsh版本>-<架构>`（如 `dsh-web:0.3.0-rc.5-amd64`，包内已预填） |
 | `DSH_WEB_PORT` | `3080` | 宿主机端口（映射到容器内 3080） |
 | `DSH_WEB_PLATFORM` | `linux/amd64` | `linux/amd64` 或 `linux/arm64`，必须与服务器架构一致 |
 | `ROOT_PASSWORD` | 空 | 容器 root 密码（仅用于容器内 `su`/运维）；为空时 root 被锁定（`passwd -l root`）。经 compose `secrets` 以文件挂载到 `/run/secrets/root_password`，**不进入容器环境变量**，`docker exec` 进去也看不到 |
@@ -267,7 +286,7 @@ docker compose pull && docker compose up -d
 
 ### 6.4 离线导入
 
-见 2.2 节；内网服务器无外网时，只需把 artifact 构件整个目录拷入，`docker load` 不需要任何网络。
+见 2.2 节；内网服务器无外网时，只需把 artifact 构件整个目录拷入，`bash dist/load.sh` 加载镜像不需要任何网络。
 
 ## 7. 备份、恢复、升级与回滚
 
@@ -301,7 +320,7 @@ docker compose start
 ### 7.3 升级
 
 1. 先按 7.1 **备份**。
-2. 拉取/导入新镜像：`.env` 中 `DSH_WEB_IMAGE` 改为新标签（或 `docker load` 新的离线包，仍为 `dsh-web:local`），然后 `docker compose up -d`（ghcr 需先 `docker compose pull`）。
+2. 拉取/导入新镜像：`.env` 中 `DSH_WEB_IMAGE` 改为新标签（离线包新版本为 `dsh-web:<新版本>-<架构>`，先 `bash dist/load.sh` 加载，并把 `.env` 的 `DSH_WEB_IMAGE` 改为该标签），然后 `docker compose up -d`（ghcr 需先 `docker compose pull`）。
 3. 启动时 entrypoint 检测到同步标记（dsh 版本 / 插件列表 / Node 主版本）与镜像不一致，会：
    - 把现有 `/data/home/.dsh/profiles/web` 备份为 `web.bak-<时间戳>`（最多保留最近 2 份）；
    - 只同步插件相关文件：`node_modules/`、`package.json`、`pnpm-lock.yaml`（若存在，替换为镜像的新版本）；

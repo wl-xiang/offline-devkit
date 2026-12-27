@@ -112,20 +112,50 @@ jobs:
 
       - name: 输出摘要
         env:
+          SUMMARY_EVENT: ${{ github.event_name }}
+          SUMMARY_SHA: ${{ github.sha }}
           SUMMARY_PLATFORMS: ${{ steps.validate.outputs.platforms }}
           SUMMARY_RELEASE: ${{ steps.validate.outputs.release_type }}
-          SUMMARY_DSH: ${{ steps.precheck.outputs.resolved_version }}
+          SUMMARY_VERSION_REQUESTED: ${{ steps.validate.outputs.dsh_version }}
+          SUMMARY_VERSION: ${{ steps.precheck.outputs.resolved_version }}
+          SUMMARY_DATE: ${{ steps.validate.outputs.date }}
+          SUMMARY_IMAGE_NAME: ${{ steps.validate.outputs.image_name }}
           SUMMARY_PLUGINS: ${{ steps.validate.outputs.plugins_label }}
         run: |
           {
-            echo "### DSH Web 构建参数"
+            echo "## 🐳 DSH Web 镜像构建"
             echo ""
-            echo "| 项 | 值 |"
+            echo "| 项目 | 值 |"
             echo "|---|---|"
-            echo "| 平台 | \`${SUMMARY_PLATFORMS}\` |"
+            echo "| 触发方式 | \`${SUMMARY_EVENT}\` |"
+            echo "| 提交 | \`${SUMMARY_SHA:0:7}\` |"
             echo "| 产出方式 | \`${SUMMARY_RELEASE}\` |"
-            echo "| dsh 版本（解析后） | \`${SUMMARY_DSH}\` |"
-            echo "| 插件 | \`${SUMMARY_PLUGINS}\` |"
+            echo "| dsh 版本 | 请求 \`${SUMMARY_VERSION_REQUESTED}\` → 实际 \`${SUMMARY_VERSION}\` |"
+            echo "| 目标平台 | \`${SUMMARY_PLATFORMS}\` |"
+            echo "| 镜像名称 | \`${SUMMARY_IMAGE_NAME}\` |"
+            echo "| 内置 + 额外插件 | \`${SUMMARY_PLUGINS}\` |"
+            echo ""
+            if [ "${SUMMARY_RELEASE}" = "artifact" ]; then
+              echo "### 📥 如何获取离线镜像包"
+              echo ""
+              echo "每个架构一个 Artifact；构建 + 冒烟测试通过后，在**本页底部 Artifacts** 区下载（保留 14 天）："
+              echo ""
+              IFS=',' read -r -a _archs <<< "${SUMMARY_PLATFORMS}"
+              for p in "${_archs[@]}"; do
+                a="${p##*/}"
+                echo "- \`dsh-web-artifact-${a}-${SUMMARY_DATE}-dsh${SUMMARY_VERSION}\`（linux/${a}）"
+              done
+              echo ""
+              echo "解压后执行 \`bash dist/load.sh\` 导入镜像（\`dsh-web:${SUMMARY_VERSION}-<架构>\`），把 \`.env\` 中的 \`DSH_TRUSTED_HOSTS\` 改为实际访问用的 IP/域名，再 \`docker compose up -d\`。各平台构建完成后，下方会给出完整配置与部署步骤。"
+            else
+              echo "### 📥 如何获取镜像（GHCR）"
+              echo ""
+              echo "各平台构建成功后推送单架构标签 \`<日期>-dsh${SUMMARY_VERSION}-<架构>\`，全部平台成功后自动合并多架构标签（\`latest\` / \`dsh-${SUMMARY_VERSION}\` / \`${SUMMARY_DATE}-dsh${SUMMARY_VERSION}\` 等，仅 AMD64 时更新 \`latest\`，含 ARM64 时更新 \`latest-arm64\`）。"
+              echo ""
+              echo '```bash'
+              echo "docker pull ${SUMMARY_IMAGE_NAME}:latest"
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
@@ -222,6 +252,8 @@ jobs:
           COMPOSE_FILE: scripts/dsh-web-builder/docker/docker-compose.yml
           ENV_EXAMPLE: scripts/dsh-web-builder/docker/.env.example
           VERIFY_OLD_DOCKER: '1'
+          ARTIFACT_NAME: dsh-web-artifact-${{ matrix.arch }}-${{ needs.prepare.outputs.date }}-dsh${{ needs.prepare.outputs.resolved_version }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: bash scripts/dsh-web-builder/scripts/pack-artifact.sh
 
       - name: 上传离线镜像包
@@ -270,6 +302,7 @@ jobs:
           GIT_TAG: ${{ needs.prepare.outputs.git_tag }}
           HAS_AMD64: ${{ needs.prepare.outputs.has_amd64 }}
           HAS_ARM64: ${{ needs.prepare.outputs.has_arm64 }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: bash scripts/dsh-web-builder/scripts/merge-manifest.sh
 
   # ---------------------------------------------------------------------------

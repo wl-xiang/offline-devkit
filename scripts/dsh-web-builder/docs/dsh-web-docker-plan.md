@@ -188,7 +188,7 @@ DeepSeek Harness（dsh，npm 包 `@deepseek-ai/dsh`）是一个"一切皆插件"
 **4.3 发布逻辑（`merge-manifest.sh` / `pack-artifact.sh`）**
 
 - `ghcr` 模式：各平台先推架构标签 `<日期>-dsh<版本>-<arch>`；全部成功后合并出 `<日期>-dsh<版本>`、`dsh-<版本>`、`<git短哈希>`、`latest`（仅含 AMD64 时）或 `latest-arm64`（仅 ARM64 时）；标签触发时额外推送与 Git 标签同名的镜像标签。
-- `artifact` 模式：每平台 `docker save` → `docker load` 回读校验 → 用 Docker 20.10 守护进程容器验证可导入 → 压缩为 `image-<arch>.tar.gz`，附 `dsh-web:local` 标签；与 compose、预填 `.env`、README、`SHA256SUMS` 打成一个构件，保留 14 天。
+- `artifact` 模式：每平台 `docker save` → `docker load` 回读校验 → 用 Docker 20.10 守护进程容器验证可导入 → 压缩为 `dist/dsh-web-dsh<版本>-linux-<架构>.tgz`（内含镜像 `dsh-web:<版本>-<架构>`），并在 `dist/` 生成 `load.sh`、`clear.sh`（镜像引用与归档名写死在脚本内）；与 compose、预填 `.env`、README、`SHA256SUMS` 打成一个构件，保留 14 天。
 
 **4.4 定时上游检查（`check-upstream.sh`）**
 
@@ -292,3 +292,4 @@ DeepSeek Harness（dsh，npm 包 `@deepseek-ai/dsh`）是一个"一切皆插件"
 | 进程用户 | 要求 | `tini` 为 PID 1（root），dsh 主进程 uid=1000（dsh），Node 26 的进程 comm 为 `node-MainThread` | 冒烟断言 9 按 `comm ~ /^node/` 匹配 |
 | 本地/CI 实测结论 | — | 本地（Windows Docker Desktop 28.4.0，AMD64）构建成功，冒烟 15 项检查全通过，`docker compose config` 通过；GitHub Actions run 52139649192、52142267970（artifact 模式，linux/amd64）prepare、构建、冒烟（11 项断言）、导出（含 Docker 20.10 导入验证）、上传全部成功 | 构建中因本机容器网络无法访问 `download.docker.com`，本地改用 `--build-arg DOCKER_CLI_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/static/stable`；仓库默认仍保留官方地址 |
 | artifact 实际下载与本地加载（新增） | 用户本地无外网构建条件，需在 Actions 构建后下载 Artifacts 本地 `docker load` | 从 run 52139649192 下载 `dsh-web-artifact-amd64-20261228-dsh0.3.0-rc.5`（573,739,862 字节，多线程分片下载），解压得 `image-amd64.tar.gz`（549.97 MB）、`docker-compose.yml`、`README.md`、`SHA256SUMS`；SHA256 校验一致；`docker load -i image-amd64.tar.gz` 47.3s 成功，镜像 `dsh-web:local`（id fce1b4ea71c2）；用该镜像跑 `smoke-test.sh` 15 项全部通过 | 发现缺陷：`upload-artifact@v4` 默认排除隐藏文件，导致 `SHA256SUMS` 中列出的 `.env` 未随包上传（`sha256sum -c` 会报缺失）。已在 workflow 上传步骤加 `include-hidden-files: true` 修复并触发新 run 验证 |
+| 离线包结构与摘要优化（2026-12-28） | — | 镜像引用改为版本化 `dsh-web:<dsh版本>-<架构>`（例 `dsh-web:0.3.0-rc.5-amd64`）；归档改名 `dist/dsh-web-dsh<版本>-linux-<架构>.tgz`；`dist/` 下生成 `load.sh`、`clear.sh`（镜像引用与归档名写死在脚本内，无需额外清单文件），`.env` 预填版本化镜像地址；`SHA256SUMS` 递归覆盖 `dist/`；Summary 改为面向使用者的参数表 + 产物结构 + 4 步部署命令（artifact 模式由 `pack-artifact.sh` 输出，ghcr 模式由 `merge-manifest.sh` 输出标签表） | 本地实测：`pack-artifact.sh` 产物结构与校验和正确，`sha256sum -c` 全过，`docker compose config` OK，`clear.sh` 删除镜像且幂等，`load.sh` 重新导入后镜像 `dsh-web:0.3.0-rc.5-amd64` 存在 |

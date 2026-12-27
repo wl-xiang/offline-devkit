@@ -56,6 +56,7 @@ else
   fi
 fi
 created=0
+created_tags=()
 for t in "${tags[@]}"; do
   t="${t#"${t%%[![:space:]]*}"}"
   t="${t%"${t##*[![:space:]]}"}"
@@ -63,6 +64,7 @@ for t in "${tags[@]}"; do
   log "创建多架构标签 ${IMAGE_NAME}:${t} <- ${src_args[*]}"
   docker buildx imagetools create -t "${IMAGE_NAME}:${t}" "${src_args[@]}"
   created=$((created + 1))
+  created_tags+=("${t}")
 done
 
 [ "${created}" -gt 0 ] || die "TARGET_TAGS 为空"
@@ -70,3 +72,31 @@ done
 log "合并完成，共创建 ${created} 个标签"
 log "校验第一个目标标签的 manifest：${IMAGE_NAME}:${tags[0]}"
 docker buildx imagetools inspect "${IMAGE_NAME}:${tags[0]}" || true
+
+# ---- Actions Summary（面向使用者）--------------------------------------------
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### 🚀 已推送到 GHCR · 多架构镜像"
+    echo ""
+    echo "| 项目 | 值 |"
+    echo "|---|---|"
+    echo "| 镜像名称 | \`${IMAGE_NAME}\` |"
+    echo "| 合并的平台 | \`${SOURCES}\` |"
+    echo "| 标签数量 | ${created} |"
+    echo ""
+    echo "#### 已创建的标签与拉取命令"
+    echo ""
+    echo "| 标签 | 拉取命令 |"
+    echo "|---|---|"
+    for t in "${created_tags[@]}"; do
+      echo "| \`${t}\` | \`docker pull ${IMAGE_NAME}:${t}\` |"
+    done
+    echo ""
+    echo "在服务器 \`.env\` 中设置 \`DSH_WEB_IMAGE=${IMAGE_NAME}:latest\`（或表中任一标签，多架构清单会自动选对架构），并设置 \`DSH_TRUSTED_HOSTS\`（必填，否则 403），然后 \`docker compose up -d\`。"
+    if [ -n "${REPO_URL:-}" ]; then
+      echo ""
+      echo "完整部署手册：[scripts/dsh-web-builder/README.md](${REPO_URL}/blob/master/scripts/dsh-web-builder/README.md)"
+    fi
+    echo ""
+  } >> "$GITHUB_STEP_SUMMARY"
+fi

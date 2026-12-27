@@ -14,7 +14,7 @@
 # =============================================================================
 services:
   dsh-web:
-    # 镜像地址：ghcr 推送的镜像，或离线导入后的 dsh-web:local
+    # 镜像地址：ghcr 推送的镜像，或离线部署包导入的 dsh-web:<dsh版本>-<架构>（如 dsh-web:0.3.0-rc.5-amd64）
     image: ${DSH_WEB_IMAGE:?请在 .env 中设置 DSH_WEB_IMAGE（参考 .env.example）}
 
     # 本地构建时取消注释（构建上下文为本文件所在目录）：
