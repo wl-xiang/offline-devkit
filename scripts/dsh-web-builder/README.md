@@ -55,7 +55,10 @@ scripts/dsh-web-builder/
 mkdir -p /opt/dsh-web && cd /opt/dsh-web
 cp /path/to/docker-compose.yml .
 cp /path/to/.env.example .env
-# 编辑 .env：至少设置 DSH_WEB_IMAGE（例如 ghcr.io/wl-xiang/dsh-web:latest）与 DSH_WEB_PLATFORM
+# 编辑 .env：至少设置以下三项
+#   DSH_WEB_IMAGE=ghcr.io/wl-xiang/dsh-web:latest
+#   DSH_WEB_PLATFORM=linux/amd64
+#   DSH_TRUSTED_HOSTS=192.168.1.100    # 浏览器实际访问用的服务器 IP 或域名（必填，否则访问返回 403 forbidden）
 vi .env
 
 # 若镜像是私有包，先登录 GHCR（只读令牌，见第 6.3 节）
@@ -72,12 +75,13 @@ Actions 构件下载后解压得到 `image-<arch>.tar.gz`、`docker-compose.yml`
 ```bash
 sha256sum -c SHA256SUMS
 docker load -i image-amd64.tar.gz     # 镜像带 dsh-web:local 标签，.env 已预填 DSH_WEB_IMAGE=dsh-web:local
+# 编辑 .env：把 DSH_TRUSTED_HOSTS 设为实际访问用的服务器 IP 或域名（否则浏览器访问返回 403 forbidden）
 docker compose up -d
 ```
 
 ### 2.3 首次注册管理员（重要安全提示）
 
-浏览器打开 `http://<服务器IP>:3080/`，**立即**完成管理员注册，约定账号为 `dsh / dsh@1234`（仅约定，不写入任何文件）。
+浏览器打开 `http://<服务器IP>:3080/`（`<服务器IP>`/域名必须已写入 `.env` 的 `DSH_TRUSTED_HOSTS`，否则会看到 403 `forbidden`），**立即**完成管理员注册，约定账号为 `dsh / dsh@1234`（仅约定，不写入任何文件）。
 
 > ⚠️ **注册完成前，任何能访问该地址的人都可以注册为管理员。** 首次启动后请先在本机完成注册，再把地址发给其他用户；注册成功后注册入口自动关闭，再次注册会被拒绝。
 > 可用 `curl http://127.0.0.1:3080/api/auth/status` 确认（`registered: true` 表示已注册）。
@@ -182,7 +186,7 @@ docker compose up -d
 | `ROOT_PASSWORD` | 空 | 容器 root 密码（仅用于容器内 `su`/运维）；为空时 root 被锁定（`passwd -l root`）。经 compose `secrets` 以文件挂载到 `/run/secrets/root_password`，**不进入容器环境变量**，`docker exec` 进去也看不到 |
 | `TZ` | `Asia/Shanghai` | 时区 |
 | `NODE_EXTRA_CA_CERTS` | 空 | 内网自签 CA 证书在容器内的路径（Node 不读系统证书库；需自行把证书挂载进容器） |
-| `DSH_TRUSTED_HOSTS` | 空 | 追加到 dsh Host 信任列表的地址（逗号分隔，如 `192.168.1.10,dsh.example.com`）。经宿主机 IP/域名/反向代理访问出现 403 `forbidden` 时填写 |
+| `DSH_TRUSTED_HOSTS` | 空 | **必填**：追加到 dsh Host 信任列表的地址（逗号分隔，如 `192.168.1.10,dsh.example.com`）。dsh 只自动信任容器自身网卡的地址，经宿主机 IP/域名/反向代理访问时不在列表内会直接返回 403 `forbidden`；填浏览器地址栏里用的主机名/IP 即可，不含端口（匹配忽略端口，已实测），可写多个 |
 | `DSH_PUBLIC_URL` | 空 | 对外访问地址（经反向代理/HTTPS 时填写），如 `https://dsh.example.com/` |
 | `DSH_WEB_RESTART_MODE` | `exit` | 固定为退出码托管模式；不建议改 |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 空 | 出网代理 |
@@ -367,7 +371,7 @@ DSH_TRUSTED_HOSTS=dsh.example.com
 DSH_PUBLIC_URL=https://dsh.example.com/
 ```
 
-- **出现 403 `forbidden`**：说明请求的 `Host` 不在 dsh 信任列表内（dsh 只自动信任容器自身网卡的地址与 `--trusted-host`/`DSH_TRUSTED_HOSTS` 列出的地址）。把实际访问使用的地址（域名或宿主机 IP，不含端口）填入 `DSH_TRUSTED_HOSTS`（逗号分隔多个）后 `docker compose up -d` 重建容器。
+- **出现 403 `forbidden`**：说明请求的 `Host` 不在 dsh 信任列表内。dsh 只自动信任容器自身网卡地址（如 `172.17.0.x`），经宿主机 IP / 域名 / 反向代理访问**必须**把实际访问用的主机名或 IP 填入 `DSH_TRUSTED_HOSTS`（逗号分隔多个，不含端口，匹配时忽略端口）后 `docker compose up -d` 重建容器。已实测：未设置时用宿主机 IP:端口 或域名访问全部返回 403 `forbidden`，设置后放行、其他未列出的 Host 仍被拒。
 - dsh 的登录限流按客户端 IP 计算且不信任 `X-Forwarded-For`：经过反向代理后所有用户共用同一个限流计数，一人输错多次可能让所有人暂时无法登录（每 IP 10 分钟内 5 次失败锁定 30 秒，另有全局退避）。
 - 明文 HTTP 下凭据可被同网段嗅探；面向多用户使用请务必前置 HTTPS（本方案不负责 HTTPS 终止，由内网现有设施负责）。
 

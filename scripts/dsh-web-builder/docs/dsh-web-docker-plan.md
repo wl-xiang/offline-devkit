@@ -268,18 +268,26 @@ DeepSeek Harness（dsh，npm 包 `@deepseek-ai/dsh`）是一个"一切皆插件"
 
 ---
 
-## 附录 A：事实复核记录（实施阶段填写）
+## 附录 A：事实复核记录（实施阶段回填，实测日期 2026-12-27/28）
 
 | 复核项 | 设计文档结论 | 实际结果 | 差异与处理 |
 |---|---|---|---|
-| dsh 版本与默认值 | 0.3.0-rc.5 | 待填 | |
-| better-sidebar 适配范围 | >=0.3.0-rc.1 <0.4.0 | 待填 | |
-| startup-auth 适配范围 | >=0.1.7-rc.1 <0.4.0-0 | 待填 | |
-| Node / Go / pnpm 版本与 SHA256 | 26.15.1 / 1.27.5 / 12.31.0 | 待填 | |
-| `dsh web` 参数 | `--host`、`--port` | 待填 | |
-| `web` profile 初始化 | `--dump-config` 可触发 | 待填 | |
-| pnpm 缓存目录与绑定 | 待实测 | 待填 | |
-| pnpm 构建审批配置键 | 待实测 | 待填 | |
-| 端口映射与 Host 围栏 | 待实测 | 待填 | |
-| 断网启动表现 | 待实测 | 待填 | |
-| 遥测与更新检查开关 | 待实测 | 待填 | |
+| dsh 版本与默认值 | 0.3.0-rc.5 | npm `@deepseek-ai/dsh` 存在 0.3.0-rc.5；`next`/`latest` 通道已有 0.4.0 系列预发布；0.3.0-rc.5 仍是插件均适配的最高版本，保持为默认固定值 | 无差异；本地与 Actions 均安装 0.3.0-rc.5 成功 |
+| better-sidebar 适配范围 | >=0.3.0-rc.1 <0.4.0 | `dsh-better-sidebar@0.36.0` engines.dsh = `>=0.3.0-rc.1 <0.4.0` | 无差异 |
+| startup-auth 适配范围 | >=0.1.7-rc.1 <0.4.0-0 | `dsh-web-startup-auth@0.2.2` peer `@deepseek-ai/dsh` = `>=0.1.7-rc.1 <0.4.0-0` | 无差异；`0.4.0-rc.1` 不被 `<0.4.0-0` 接受，`latest` 选项在 0.4.0 前会被预检拒绝并提示 |
+| Node / Go / pnpm 版本与 SHA256 | 26.15.1 / 1.27.5 / 12.31.0 | 官方包下载后 SHA256 校验全部通过；容器内实测 `node v26.15.1`、`go1.27.5`、`python 3.13.18`、`pnpm 12.31.0` | 无差异；另固定 Docker CLI 29.10.2（`--build-arg DOCKER_CLI_MIRROR` 可换源，国内可用清华镜像） |
+| `dsh web` 参数 | `--host`、`--port` | 入口脚本以 `dsh web --host 0.0.0.0 --port 3080` 启动，并追加 `--trusted-host <authority...>`（可变参，多个连写）、`--public-url <url>`；均可正常生效 | 无差异 |
+| `web` profile 初始化 | `--dump-config` 可触发 | `dsh --profile web --dump-config` 初始化出 `profiles/web/{package.json, cordis.patch.yml, cordis.yml, pnpm-workspace.yaml, pnpm-lock.yaml, node_modules}`；两个内置插件装完后 `--dump-config` 合成树包含 `dsh-better-sidebar`、`dsh-web-startup-auth`、`remote-web-startup`、`id: web-auth`、`id: connection`，且 `web-startup` 已 `disabled: true`，预检全部命中 | 无差异；构建期预检逻辑不需要调整 |
+| pnpm 缓存目录与绑定 | 待实测 | 构建期与运行期 `npm_config_store_dir=/opt/pnpm/store`（绝对路径一致）；profile 采用 `nodeLinker: hoisted`（真实目录而非符号链接），运行期未触发重装；`cp -a` 复制后正常加载；`pnpm store prune` 后镜像约 2.67 GB | 与推断一致 |
+| pnpm 构建审批配置键 | 待实测 | pnpm 12.31.0 从 `pnpm-workspace.yaml` 读取 `allowBuilds` / `dangerouslyAllowAllBuilds`。`dsh-better-sidebar@0.36.0` 无运行时依赖（不依赖 profile 内的 node-pty），写 `allowBuilds: node-pty: true` 会得到 `[WARN] These package permissions matched no dependency: node-pty`（构建仍成功）；`node-pty` 实际来自 dsh 全局安装且自带 linux-x64 prebuilds，实测 `pty.spawn('/bin/echo')` 正常。已改用 `dangerouslyAllowAllBuilds: true` 以放行额外插件的原生构建脚本 | 与设计文档假设"node-pty 是 better-sidebar 的原生依赖"不符，已按实测修正 Dockerfile 与注释 |
+| npm 全局安装脚本门控（新增） | — | npm（Node 26 自带）安装 dsh 时提示 4 个包 install 脚本未在 `allowScripts` 白名单（dsh-subprocess-local postinstall、koffi、node-pty、protobufjs）；实测 postinstall 仅给 node-pty 的 `spawn-helper` 补可执行位（Linux prebuild 无该文件，无需执行），koffi 预编译可加载、node-pty 可创建 PTY | 保持默认门控；功能实测不受影响，记录备查 |
+| 端口映射与 Host 围栏 | 待实测 | **会触发**：不设 `DSH_TRUSTED_HOSTS` 时经 `-p` 映射端口用宿主机 IP/域名作为 Host 访问 `/api/auth/status` 全部返回 403 `forbidden`（仅容器自身网卡 IP `172.17.0.x` 被自动信任）。设置 `DSH_TRUSTED_HOSTS=192.168.1.10,dsh.example.com` 后，`Host: 192.168.1.10`、`192.168.1.10:13082`、`dsh.example.com`、`dsh.example.com:443`、`dsh.example.com:13082` 均 200，未列出的 `evil.example.com` 仍 403（忽略端口） | 设计文档"若出现 403 则配置 trusted-host"升级为**部署必填项**：`.env.example`、README 快速开始/变量表/反向代理章节与 artifact 的 README 均明确要求设置 `DSH_TRUSTED_HOSTS` |
+| 注册/登录接口行为 | 待实测 | `GET /api/auth/status` 首次 `registered:false`；`POST /api/auth/register` 首次 200 `{"ok":true}` 并下发 `dsh_sid`+`dsh-auth-*` cookie（HttpOnly），再次注册 400；错误密码 401；未登录访问受保护 `/api/*` 返回 401（带会话后为非 401）；`/` 在本机回环下 303 设置 cookie 后跳回登录页（标题 `DeepSeek Harness`） | 冒烟脚本据此实现 |
+| 界面重启（退出码托管） | 待实测 | `POST /api/remote/restart`（带会话 + 同源 Origin）返回 202 `{"restarting":true,"mode":"exit","exitCode":75}`；容器以退出码 75 退出并被重启策略拉起（RestartCount 1），恢复健康，`docker logs` 行数增加 | 断言 11 已验证通过 |
+| 断网启动表现 | 待实测 | `--network none` 启动全新容器：约数秒内 `dsh web` 监听 0.0.0.0:3080，容器内访问登录页 200，日志无 `ENOTFOUND/EAI_AGAIN/ECONNREFUSED/ETIMEDOUT/getaddrinfo/fetch failed` 报错 | 无异常；镜像默认 `DSH_TELEMETRY_DISABLED=1`、`NO_UPDATE_NOTIFIER=1`、`npm_config_update_notifier=false` |
+| 遥测与更新检查开关 | 待实测 | 沿用阶段 0 复核：dsh 读取 `DSH_TELEMETRY_DISABLED`，镜像默认置 1；另设 `NO_UPDATE_NOTIFIER=1` 与 `npm_config_update_notifier=false` | 无差异 |
+| 卷内数据目录结构（新增） | 待实测 | 首次初始化后 `/data/home/.dsh` 含 `profiles/web/`、`storages/workspace.json`、`.credentials.yaml`（模型凭据）、`web-auth.json`、`web-auth-events.jsonl`、`web-server.pid`、`web-server.json`、`golden-sync-stamp`；同步时只覆盖 `profiles/web/{node_modules,package.json,pnpm-lock.yaml}`，保留 `cordis.patch.yml`、`pnpm-workspace.yaml`、`cordis.yml`（缺失才补） | 与 entrypoint 实现一致 |
+| profile 写锁 | 待实测 | 未制造强制终止场景；entrypoint 仅检测 `profiles/web/package.json.lock` 并打印告警，不删除锁文件，由 dsh 自身 `withFileLock` 接管 | 保持现状 |
+| ROOT_PASSWORD 与环境隔离 | 要求 | compose 经 `secrets.environment` 挂载到 `/run/secrets/root_password`；实测 `docker exec` 环境无 `ROOT_PASSWORD`，`getent shadow root` 为有效密码哈希；未提供时 `passwd -l root` 锁定 | 无差异 |
+| 进程用户 | 要求 | `tini` 为 PID 1（root），dsh 主进程 uid=1000（dsh），Node 26 的进程 comm 为 `node-MainThread` | 冒烟断言 9 按 `comm ~ /^node/` 匹配 |
+| 本地/CI 实测结论 | — | 本地（Windows Docker Desktop 28.4.0，AMD64）构建成功，冒烟 15 项检查全通过，`docker compose config` 通过；GitHub Actions run（artifact 模式，linux/amd64）prepare、构建、冒烟（11 项断言）、导出（含 Docker 20.10 导入验证）、上传全部成功 | 构建中因本机容器网络无法访问 `download.docker.com`，本地改用 `--build-arg DOCKER_CLI_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/static/stable`；仓库默认仍保留官方地址 |

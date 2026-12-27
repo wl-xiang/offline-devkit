@@ -130,7 +130,8 @@ sha256sum -c SHA256SUMS
 # 2. 导入镜像
 docker load -i image-${ARCH}.tar.gz
 
-# 3. 按需修改 .env（端口 DSH_WEB_PORT、可信主机 DSH_TRUSTED_HOSTS 等）
+# 3. 编辑 .env：把 DSH_TRUSTED_HOSTS 设为实际访问用的服务器 IP 或域名
+#    （必填，否则浏览器访问会返回 403 forbidden），按需修改端口 DSH_WEB_PORT
 
 # 4. 启动
 docker compose up -d
@@ -143,8 +144,8 @@ docker compose logs -f
 （约定账号 \`dsh / dsh@1234\`）。注册完成前，任何能访问该地址的人都可以注册为管理员，
 请务必先注册再把地址发给其他用户。
 
-如果通过“宿主机 IP:端口”或域名访问时出现 403 \`forbidden\`，请在 \`.env\` 中把
-\`DSH_TRUSTED_HOSTS\` 设为实际访问使用的地址（如 \`192.168.1.10,dsh.example.com\`）后重启容器。
+dsh 只自动信任容器自身网卡地址：通过宿主机 IP 或域名访问时，必须把该 IP/域名写入
+\`.env\` 的 \`DSH_TRUSTED_HOSTS\`（逗号分隔多个，不含端口），否则会得到 403 \`forbidden\`。
 EOF
 
 # ---- 6. 校验和与清单 --------------------------------------------------------
