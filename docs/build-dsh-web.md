@@ -25,12 +25,12 @@
 2. **按架构构建 + 冒烟测试**：在对应原生 runner（`ubuntu-24.04` / `ubuntu-24.04-arm`）构建镜像，运行 `smoke-test.sh` 验证工具链版本、首次注册/登录/鉴权、Host 围栏、离线启动、非 root 运行、重启恢复等；失败时上传容器日志。
 3. **产出**：
    - `release_type=ghcr`：推送单架构镜像到 `ghcr.io/<owner>/dsh-web`，全部平台成功后由 `publish` 任务合并多架构标签；
-   - `release_type=artifact`：`pack-artifact.sh` 导出离线部署包——`dist/dsh-web-dsh<版本>-linux-<架构>.tgz`（内含镜像 `dsh-web:<版本>-<架构>`，如 `dsh-web:0.3.0-rc.5-amd64`）、`dist/load.sh`、`dist/clear.sh`，以及 `docker-compose.yml`、预填的 `.env`、`README.md`、`SHA256SUMS`，并用 Docker 20.10 容器验证旧版 Docker 也能导入。离线包是本次运行唯一的 Artifact（`docker/build-push-action` 的构建记录 `.dockerbuild` 已关闭上传，避免混入无效构件）。
+   - `release_type=artifact`：`pack-artifact.sh` 导出离线部署包——`dist/dsh-web-<版本>-linux-<架构>.tgz`（内含镜像 `dsh-web:<版本>-<架构>`，如 `dsh-web:0.3.0-rc.5-amd64`）、`dist/load.sh`、`dist/clear.sh`，以及 `docker-compose.yml`、预填的 `.env`、`README.md`、`SHA256SUMS`，并用 Docker 20.10 容器验证旧版 Docker 也能导入。离线包是本次运行唯一的 Artifact（`docker/build-push-action` 的构建记录 `.dockerbuild` 已关闭上传，避免混入无效构件）。
 
 ## 产物与部署入口
 
 - **GHCR**：在仓库 **Packages** 获取 `ghcr.io/<owner>/dsh-web:<标签>`。
-- **离线镜像包（Artifact）**：在运行页 **Artifacts** 下载 `dsh-web-artifact-<arch>-<date>-dsh<version>`，解压后得到 `README.md`、`docker-compose.yml`、`.env`、`SHA256SUMS` 与 `dist/`（`dsh-web-dsh<version>-linux-<arch>.tgz`、`load.sh`、`clear.sh`）。按包内 `README.md` 执行 `sha256sum -c SHA256SUMS`、`bash dist/load.sh`、编辑 `.env` 后 `docker compose up -d`；清除镜像用 `bash dist/clear.sh`（先 `docker compose down`）。Actions 运行页 **Summary** 也会列出本次产物名称、镜像引用、包内结构与 4 步部署命令。
+- **离线镜像包（Artifact）**：在运行页 **Artifacts** 下载 `dsh-web-artifact-<arch>-<date>-dsh<version>`，解压后得到 `README.md`、`docker-compose.yml`、`.env`、`SHA256SUMS` 与 `dist/`（`dsh-web-<version>-linux-<arch>.tgz`、`load.sh`、`clear.sh`）。按包内 `README.md` 执行 `sha256sum -c SHA256SUMS`、`bash dist/load.sh`、编辑 `.env` 后 `docker compose up -d`；清除镜像用 `bash dist/clear.sh`（先 `docker compose down`）。Actions 运行页 **Summary** 也会列出本次产物名称、镜像引用、包内结构与 4 步部署命令。
 - **重要**：`.env` 中的 `DSH_TRUSTED_HOSTS` 为必填项，需填写浏览器实际访问用的服务器 IP/域名（逗号分隔、不含端口）；dsh 只自动信任容器自身网卡地址，不设置时通过宿主机 IP 或域名访问会返回 403 `forbidden`。
 - **首次访问**：浏览器打开 `http://<服务器IP>:<端口>/`，**立即**注册管理员账号（约定 `dsh / dsh@1234`）；注册完成前任何能访问该地址的人都可以注册为管理员。
 

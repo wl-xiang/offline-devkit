@@ -7,7 +7,7 @@
 #        docker save 后再 docker load 回读确认可重新导入
 #     2. 用 Docker 20.10 守护进程容器（docker:20.10-dind）再验证一次 docker load，
 #        保证旧版本 Docker（内网很常见）也能导入
-#     3. 压缩为 dist/dsh-web-dsh<版本>-linux-<架构>.tgz
+#     3. 压缩为 dist/dsh-web-<版本>-linux-<架构>.tgz
 #     4. 生成 dist/load.sh、dist/clear.sh（镜像引用与归档文件名已写死在脚本里）
 #     5. 与 docker-compose.yml、预填好的 .env、README.md 一起打包，并生成 SHA256SUMS
 #     6. 若设置了 GITHUB_STEP_SUMMARY，写入面向使用者的构建摘要
@@ -19,7 +19,7 @@
 #   ├── .env                        # DSH_WEB_IMAGE=dsh-web:<版本>-<架构>，平台已预填
 #   ├── SHA256SUMS
 #   └── dist/
-#       ├── dsh-web-dsh<版本>-linux-<架构>.tgz
+#       ├── dsh-web-<版本>-linux-<架构>.tgz
 #       ├── load.sh                 # 一键加载同级目录里的 tgz
 #       └── clear.sh                # 一键清除对应镜像
 #
@@ -62,7 +62,7 @@ REPO_URL="${REPO_URL:-}"
 
 # 版本化镜像引用与归档文件名（load.sh / clear.sh / .env 均使用同一个）
 IMAGE_REF="dsh-web:${DSH_VERSION}-${ARCH}"
-TGZ_NAME="dsh-web-dsh${DSH_VERSION}-linux-${ARCH}.tgz"
+TGZ_NAME="dsh-web-${DSH_VERSION}-linux-${ARCH}.tgz"
 DIST_DIR="${OUT_DIR}/dist"
 
 command -v docker >/dev/null 2>&1 || die "未找到 docker"

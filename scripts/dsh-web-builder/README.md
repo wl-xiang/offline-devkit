@@ -70,7 +70,7 @@ docker compose logs -f
 
 ### 2.2 使用离线镜像包（artifact 模式）
 
-Actions 构件下载后解压，得到 `dist/`（内含镜像归档 `dsh-web-dsh<版本>-linux-<架构>.tgz` 与 `load.sh`、`clear.sh`）以及 `docker-compose.yml`、`.env`、`README.md`、`SHA256SUMS`：
+Actions 构件下载后解压，得到 `dist/`（内含镜像归档 `dsh-web-<版本>-linux-<架构>.tgz` 与 `load.sh`、`clear.sh`）以及 `docker-compose.yml`、`.env`、`README.md`、`SHA256SUMS`：
 
 ```bash
 sha256sum -c SHA256SUMS
@@ -158,14 +158,14 @@ docker compose logs -f
 ├── .env                       # 已预填 DSH_WEB_IMAGE=<镜像引用> 与 DSH_WEB_PLATFORM=linux/<arch>
 ├── SHA256SUMS                 # 校验和（含 dist/ 下文件，sha256sum -c SHA256SUMS）
 └── dist/
-    ├── dsh-web-dsh<版本>-linux-<arch>.tgz   # 离线镜像归档
+    ├── dsh-web-<版本>-linux-<arch>.tgz   # 离线镜像归档
     ├── load.sh                # 一键加载同目录 tgz（镜像引用与文件名已写死在脚本内）
     └── clear.sh               # 一键清除对应镜像（不会删除容器与数据卷）
 ```
 
 | 文件 | 说明 |
 |---|---|
-| `dist/dsh-web-dsh<版本>-linux-<arch>.tgz` | `docker save` 的镜像归档（内含镜像 `dsh-web:<版本>-<架构>`，如 `dsh-web:0.3.0-rc.5-amd64`）；导出前做过 `docker load` 回读校验，并在 CI 中额外启动 **Docker 20.10 守护进程容器**再 `docker load` 验证旧版本可导入 |
+| `dist/dsh-web-<版本>-linux-<arch>.tgz` | `docker save` 的镜像归档（内含镜像 `dsh-web:<版本>-<架构>`，如 `dsh-web:0.3.0-rc.5-amd64`）；导出前做过 `docker load` 回读校验，并在 CI 中额外启动 **Docker 20.10 守护进程容器**再 `docker load` 验证旧版本可导入 |
 | `dist/load.sh` | 自动加载同级目录的镜像归档并校验镜像 `dsh-web:<版本>-<架构>` 已存在 |
 | `dist/clear.sh` | 删除镜像 `dsh-web:<版本>-<架构>`；若有容器（含已停止）仍在使用该镜像会提示先用 `docker compose down` 移除容器 |
 | `docker-compose.yml` | 部署用 Compose（与仓库一致） |
