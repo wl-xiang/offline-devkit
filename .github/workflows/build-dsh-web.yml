@@ -39,10 +39,14 @@ on:
           - ghcr
           - artifact
       platforms:
-        description: '目标平台（英文逗号分隔：linux/amd64、linux/arm64 或两者）'
-        type: string
+        description: '目标平台（下拉选择：仅 AMD64 / 仅 ARM64 / 双平台；选双平台会并行构建两个架构）'
+        type: choice
         required: true
         default: 'linux/amd64'
+        options:
+          - 'linux/amd64'
+          - 'linux/arm64'
+          - 'linux/amd64,linux/arm64'
   push:
     tags:
       - 'w*'

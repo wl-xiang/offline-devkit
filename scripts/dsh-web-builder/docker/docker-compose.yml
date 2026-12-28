@@ -41,7 +41,10 @@ services:
       - "${DSH_WEB_PORT:-3080}:3080"
 
     environment:
+      # 时区环境变量：默认 Asia/Shanghai（与下方 /etc/localtime、/etc/timezone 映射配合）
       TZ: ${TZ:-Asia/Shanghai}
+      # 自定义工具 PATH：/opt/custom/bin 已在镜像 ENV PATH、/etc/profile.d 中前置，
+      # entrypoint 也会兜底追加，无需在此覆盖 PATH（避免漏掉镜像内置的 Node / Go 路径）
       # 固定使用退出码托管模式：界面「重启」→ 进程退出 → Docker 重新拉起，
       # 新进程日志仍然进入 docker logs（不要改成插件默认的自重启模式）
       DSH_WEB_RESTART_MODE: ${DSH_WEB_RESTART_MODE:-exit}
@@ -68,23 +71,32 @@ services:
       - root_password
 
     volumes:
-      # dsh 数据卷（HOME=/data/home, DSH_HOME=/data/home/.dsh）：会话、凭据、设置、日志
-      - dsh-home:/data
-      # 默认工作区；如需改用宿主机目录见下方注释
-      - workspace:/workspace
+      # 业务数据目录统一放在 compose 同级 ./volumes/ 下（绑定挂载，目录不存在时 Docker 自动创建）：
+      # dsh 数据（HOME=/data/home, DSH_HOME=/data/home/.dsh）：会话、凭据、设置、日志
+      - ./volumes/dsh-home:/data
+      # 默认工作区
+      - ./volumes/workspace:/workspace
+      # 自定义工具目录（不整挂 /opt，避免覆盖镜像入口脚本/golden 目录/pnpm store）：
+      # 宿主机 ./volumes/opt/bin 对应容器 /opt/custom/bin，镜像 ENV PATH 已包含该目录
+      - ./volumes/opt:/opt/custom
+      # 映射宿主机本地时间与 timezone 文件（只读），与上方 TZ=Asia/Shanghai 配合
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
 
-    # 如想把工作区映射到宿主机目录（宿主机目录属主需为 uid/gid 1000，或执行 chown -R 1000:1000 <目录>）：
-    # volumes:
-    #   - dsh-home:/data
-    #   - /srv/dsh/workspace:/workspace
+    # 如 ./volumes 所在磁盘空间不足，可把目录软链接到其他大盘（保持 compose 中 ./volumes/... 不变）：
+    #   ln -s /srv/dsh/workspace ./volumes/workspace
+    # 目录属主需为 uid/gid 1000（或先 chown -R 1000:1000 ./volumes）；entrypoint 会自动修正 /data 属主
 
     # 如确需让容器内使用宿主机 Docker（等同于授予宿主机 root 权限，风险自担）：
     #   - 先把 /var/run/docker.sock 挂载进来
     #   - 再在 .env 中把 DOCKER_GID 设为宿主机 docker 组的 gid（stat -c '%g' /var/run/docker.sock），
     #     entrypoint 会把 dsh 用户加入该组，否则 dsh 用户仍无权访问 socket
     # volumes:
-    #   - dsh-home:/data
-    #   - workspace:/workspace
+    #   - ./volumes/dsh-home:/data
+    #   - ./volumes/workspace:/workspace
+    #   - ./volumes/opt:/opt/custom
+    #   - /etc/localtime:/etc/localtime:ro
+    #   - /etc/timezone:/etc/timezone:ro
     #   - /var/run/docker.sock:/var/run/docker.sock
 
     # Agent 可能运行浏览器类工具，默认 64MB 的 /dev/shm 会导致崩溃
@@ -112,7 +124,3 @@ secrets:
   root_password:
     # 从 compose 插值环境（.env 文件）的 ROOT_PASSWORD 生成 secret 文件
     environment: ROOT_PASSWORD
-
-volumes:
-  dsh-home:
-  workspace:

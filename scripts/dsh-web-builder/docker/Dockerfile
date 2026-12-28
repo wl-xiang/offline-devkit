@@ -103,7 +103,9 @@ RUN set -eux; \
     rm -rf /tmp/docker /tmp/docker.tgz; \
     /usr/local/bin/docker --version
 
-ENV PATH=/usr/local/node/bin:/usr/local/go/bin:${PATH} \
+# /opt/custom/bin 由 ./volumes/opt 挂载提供（持久化自定义工具目录），前置进镜像默认 PATH，
+# 使 PID 1、dsh 子进程以及 docker exec 的非交互/交互 shell 都能直接找到其中的工具。
+ENV PATH=/opt/custom/bin:/usr/local/node/bin:/usr/local/go/bin:${PATH} \
     GOTOOLCHAIN=local
 
 # ---- pnpm（dsh plugin 是 pnpm 转发器，PATH 上必须有 pnpm）-------------------
@@ -116,8 +118,10 @@ RUN npm install -g "pnpm@${PNPM_VERSION}" --no-audit --no-fund \
 RUN set -eux; \
     groupadd --gid 1000 dsh; \
     useradd --uid 1000 --gid 1000 --home-dir /data/home --no-create-home --shell /bin/bash dsh; \
-    mkdir -p /workspace /data/home /opt/build-home /opt/dsh-image /opt/pnpm/store; \
-    chown -R dsh:dsh /workspace /data; \
+    mkdir -p /workspace /data/home /opt/build-home /opt/dsh-image /opt/pnpm/store /opt/custom/bin; \
+    chown -R dsh:dsh /workspace /data /opt/custom; \
+    printf '#!/bin/sh\nexport PATH="/opt/custom/bin:$PATH"\n' > /etc/profile.d/zz-custom-path.sh; \
+    chmod 0644 /etc/profile.d/zz-custom-path.sh; \
     git config --system --add safe.directory /workspace; \
     git config --system --add safe.directory /data/home; \
     git config --system --add safe.directory '*'

@@ -7,7 +7,7 @@
 #   INPUT_DSH_VERSION        dsh 版本（固定版本或 latest）
 #   INPUT_DSH_EXTRA_PLUGINS  额外插件（英文逗号分隔，同 dsh plugin add 之后的规格）
 #   INPUT_RELEASE_TYPE       ghcr / artifact
-#   INPUT_PLATFORMS          平台列表（英文逗号分隔）
+#   INPUT_PLATFORMS          平台下拉选项值（linux/amd64、linux/arm64，或双平台选项 linux/amd64,linux/arm64）
 #   GITHUB_REPOSITORY_OWNER  仓库所有者（镜像名中使用，转全小写）
 #   GITHUB_REF_NAME          触发引用名（标签触发时为 Git 标签名）
 #   GITHUB_REF_TYPE          触发引用类型（tag / branch）
@@ -64,7 +64,7 @@ case "${release_type}" in
   *) die "release_type 只允许 ghcr 或 artifact，收到：${release_type}" ;;
 esac
 
-# ---- platforms（字符串多选：按逗号切分后逐项比对允许列表）---------------------
+# ---- platforms（choice 下拉传入：单平台值或双平台逗号组合，按逗号切分后逐项比对允许列表）----
 platforms_raw="${INPUT_PLATFORMS:-linux/amd64}"
 [ -n "${platforms_raw}" ] || platforms_raw="linux/amd64"
 

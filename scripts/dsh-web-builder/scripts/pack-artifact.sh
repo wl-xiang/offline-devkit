@@ -167,7 +167,7 @@ LOAD_EOF
 
 cat > "${work_dir}/clear.sh.in" <<'CLEAR_EOF'
 #!/usr/bin/env bash
-# 清除 DSH Web 离线镜像（仅删除镜像本身，不会删除容器与数据卷）
+# 清除 DSH Web 离线镜像（仅删除镜像本身，不会删除容器与 ./volumes 下的数据目录）
 set -euo pipefail
 
 IMAGE_REF="@@IMAGE_REF@@"
@@ -187,7 +187,7 @@ users="$(docker ps -a --filter "ancestor=${IMAGE_REF}" --format '{{.Names}}（{{
 if [ -n "${users}" ]; then
   echo "[clear] 以下容器仍在使用镜像 ${IMAGE_REF}：" >&2
   printf '  %s\n' "${users}" >&2
-  echo "[clear] 请先移除这些容器（例如回到上一级目录执行 docker compose down，或 docker rm -f <容器名>）再重试；数据卷不会被删除" >&2
+  echo "[clear] 请先移除这些容器（例如回到上一级目录执行 docker compose down，或 docker rm -f <容器名>）再重试；./volumes 下的数据不会被删除" >&2
   exit 1
 fi
 
@@ -221,8 +221,17 @@ cat > "${work_dir}/README.md.in" <<'PKG_README_EOF'
 └── dist/
     ├── @@TGZ_NAME@@           # 离线镜像归档（docker save，gzip 压缩）
     ├── load.sh                # 一键加载镜像（导入 @@IMAGE_REF@@）
-    └── clear.sh               # 一键清除镜像（仅删除 @@IMAGE_REF@@，不删数据卷）
+    └── clear.sh               # 一键清除镜像（仅删除 @@IMAGE_REF@@，不删 ./volumes 数据）
 ```
+
+## 数据目录、用户配置与时区
+
+- 业务数据全部持久化在部署目录下的 `./volumes/`：
+  - `./volumes/dsh-home` → 容器 `/data`（会话、凭据、设置）。`dsh` 用户家目录 `~` 即 `/data/home`，首次启动会自动从 `/etc/skel` 生成默认 `.bashrc` 和 `.profile`（已有文件不会覆盖），所以 `~/.bashrc`、`~/.gitconfig` 等用户配置对应宿主机 `./volumes/dsh-home/home/.bashrc` 等路径，修改后永久保留。
+  - `./volumes/workspace` → 容器 `/workspace`（默认工作区）。
+  - `./volumes/opt` → 容器 `/opt/custom`（自定义工具目录）：把可执行文件拷进宿主机 `./volumes/opt/bin/` 并 `chmod +x`，或 `docker cp` 到容器 `/opt/custom/bin/`，由于 `/opt/custom/bin` 已自动加入容器 `PATH`（非交互 `bash -c` 同样生效），在容器里直接输入命令名即可运行。不要改为整挂 `/opt`，否则会覆盖镜像自带的入口脚本（`/opt/dsh-image`）、初始化模板（`/opt/build-home`）和 pnpm store（`/opt/pnpm`）。
+- 目录首次 `docker compose up -d` 会自动创建，属主需允许 uid/gid 1000（`dsh` 用户）写入（必要时执行 `chown -R 1000:1000 ./volumes`）。
+- 时区：`environment.TZ` 默认为 `Asia/Shanghai`（可在 `.env` 修改 `TZ`），同时只读映射宿主机 `/etc/localtime` 与 `/etc/timezone` 到容器内。注意在 Windows Docker Desktop 上本机调试时，VM 的 `/etc/localtime` 为 UTC，挂载后会覆盖容器内 `Asia/Shanghai` 时区文件，可临时去掉这两个文件映射只保留 `TZ`。
 
 ## 部署步骤（开箱即用）
 
@@ -252,7 +261,7 @@ dsh 只自动信任容器自身网卡地址：通过宿主机 IP 或域名访问
 ## 清除镜像
 
 ```bash
-# 如容器仍在使用该镜像，先停止并移除容器（数据卷 dsh-home / workspace 会保留）：
+# 如容器仍在使用该镜像，先停止并移除容器（./volumes/dsh-home 与 ./volumes/workspace 数据会保留）：
 docker compose down
 # 仅删除镜像 @@IMAGE_REF@@
 bash dist/clear.sh
@@ -329,7 +338,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo ">"
     echo "> 通过宿主机 IP 或域名访问时，必须先把该 IP/域名写入 \`.env\` 的 \`DSH_TRUSTED_HOSTS\`（逗号分隔、不含端口），否则返回 403 \`forbidden\`。"
     echo ""
-    echo "- 清理镜像：\`docker compose down\` 后执行 \`bash dist/clear.sh\`（只删镜像，不删数据卷）。"
+    echo "- 清理镜像：\`docker compose down\` 后执行 \`bash dist/clear.sh\`（只删镜像，不删 \`./volumes\` 数据）。"
     if [ -n "${REPO_URL}" ]; then
       echo "- 完整手册：[scripts/dsh-web-builder/README.md](${REPO_URL}/blob/master/scripts/dsh-web-builder/README.md) · [docs/build-dsh-web.md](${REPO_URL}/blob/master/docs/build-dsh-web.md)"
     fi

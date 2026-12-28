@@ -5,7 +5,7 @@
 #   容器以 root 启动，本脚本按顺序完成：
 #     1. 设置 / 锁定 root 密码，并立即清除密码环境变量
 #     2. 准备持久化目录 /data（首次复制 golden 基准副本；镜像升级时备份并同步）
-#     3. 准备 /workspace
+#     3. 准备 /workspace、用户 dotfiles 骨架与自定义工具目录 /opt/custom（注入 PATH）
 #     4. 通过 gosu 降权到 dsh 用户 exec 目标命令（dsh 成为主进程，信号可正确传递）
 #
 #   任一步失败都以非零退出码退出。管理员账号不在此处创建：
@@ -204,6 +204,28 @@ mkdir -p "${WORKSPACE_DIR}"
 if [ "$(stat -c '%u:%g' "${WORKSPACE_DIR}")" != "$(id -u "${DSH_USER}")":"$(id -g "${DSH_GROUP}")" ]; then
   chown "${DSH_USER}:${DSH_GROUP}" "${WORKSPACE_DIR}" || die "修正 ${WORKSPACE_DIR} 属主失败"
 fi
+
+# -----------------------------------------------------------------------------
+# 3.5 用户 dotfiles 骨架与自定义工具目录（均随 ./volumes 持久化）
+#     - ~ 即 /data/home（./volumes/dsh-home/home）：首次启动从 /etc/skel 补齐
+#       .bashrc / .profile，已存在则保留用户修改，不覆盖；
+#     - ./volumes/opt 挂载到 /opt/custom：bin/ 下的自定义二进制直接加入 PATH，
+#       对登录 shell、交互 shell 和非交互 bash -c（Agent 工具调用）同时生效。
+# -----------------------------------------------------------------------------
+mkdir -p "${DATA_DIR}/home"
+for dotfile in .bashrc .profile; do
+  target="${DATA_DIR}/home/${dotfile}"
+  if [ ! -f "${target}" ] && [ -f "/etc/skel/${dotfile}" ]; then
+    cp "/etc/skel/${dotfile}" "${target}" || die "创建 ${target} 失败"
+    log "已初始化用户配置 ${target}（来自 /etc/skel/${dotfile}）"
+  fi
+  chown "${DSH_USER}:${DSH_GROUP}" "${target}" 2>/dev/null || true
+done
+
+CUSTOM_OPT_DIR="/opt/custom"
+mkdir -p "${CUSTOM_OPT_DIR}/bin"
+chown "${DSH_USER}:${DSH_GROUP}" "${CUSTOM_OPT_DIR}" "${CUSTOM_OPT_DIR}/bin" 2>/dev/null || true
+export PATH="${CUSTOM_OPT_DIR}/bin:${PATH}"
 
 # -----------------------------------------------------------------------------
 # 4. 组装 dsh 的附加参数并降权启动

@@ -4,7 +4,7 @@
 
 - 需求设计文档原稿的外部参考：见 `docs/dsh-web-docker-plan.md`（项目执行计划书 v1.0）
 - 镜像内容：`python:3.13-slim-bookworm` 基础镜像 + Node.js 26 + Go 1.27 + pnpm + Docker CLI（仅客户端）+ `@deepseek-ai/dsh` + 内置插件 `dsh-better-sidebar`、`dsh-web-startup-auth` + 可选额外插件
-- 运行时：非 root（uid/gid 1000 的 `dsh` 用户）运行 `dsh web --host 0.0.0.0 --port 3080`；数据卷 `/data`（`HOME=/data/home`、`DSH_HOME=/data/home/.dsh`）与工作区 `/workspace`
+- 运行时：非 root（uid/gid 1000 的 `dsh` 用户）运行 `dsh web --host 0.0.0.0 --port 3080`；数据目录 `/data`（`HOME=/data/home`、`DSH_HOME=/data/home/.dsh`）与工作区 `/workspace` 通过绑定挂载持久化到 compose 同级 `./volumes/`
 
 ## 目录结构
 
@@ -80,7 +80,9 @@ docker compose up -d
 docker compose logs -f
 ```
 
-清除镜像：`docker compose down` 后执行 `bash dist/clear.sh`（仅删除对应镜像，不删除数据卷）。
+业务数据全部保存在部署目录下的 `./volumes/`（`./volumes/dsh-home` → `/data`、`./volumes/workspace` → `/workspace`，不再使用 Docker 命名卷）；时区默认 `TZ=Asia/Shanghai`，并只读映射宿主机 `/etc/localtime` 与 `/etc/timezone`。`~/.bashrc` / `~/.profile` 首次启动自动生成且持久化在 `./volumes/dsh-home/home/` 下；自定义二进制工具可放在 `./volumes/opt/bin`（对应容器 `/opt/custom/bin`，已自动加入 PATH），详见 5.3 节。
+
+清除镜像：`docker compose down` 后执行 `bash dist/clear.sh`（仅删除对应镜像，不删除 `./volumes` 下的数据目录）。
 
 ### 2.3 首次注册管理员（重要安全提示）
 
@@ -113,7 +115,7 @@ docker compose logs -f
 | `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`latest`。默认值是维护者手动维护的固定版本（插件均声明适配的最高版本），**不是 `latest`**。选 `latest` 时先做兼容性预检，通过后安装 npm latest 对应的确切版本并固定进镜像 |
 | `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
 | `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
-| `platforms` | string | 是 | `linux/amd64` | 英文逗号分隔，只允许 `linux/amd64`、`linux/arm64`。例：`linux/amd64,linux/arm64`（双平台）；`linux/arm64`（仅 ARM64）。出现未知值直接失败 |
+| `platforms` | choice | 是 | `linux/amd64` | 下拉单选：`linux/amd64`（仅 AMD64）、`linux/arm64`（仅 ARM64）或 `linux/amd64,linux/arm64`（双平台选项，由 `validate-inputs.sh` 按逗号切分展开为两个平台矩阵） |
 
 > 平台参数用字符串而不是 `choice`：Actions 的 `choice` 不支持多选。由标签或定时触发时 `inputs` 为空，工作流已为每个参数写明回退默认值。
 
@@ -161,7 +163,7 @@ docker compose logs -f
 └── dist/
     ├── dsh-web-<版本>-linux-<arch>.tgz   # 离线镜像归档
     ├── load.sh                # 一键加载同目录 tgz（镜像引用与文件名已写死在脚本内）
-    └── clear.sh               # 一键清除对应镜像（不会删除容器与数据卷）
+    └── clear.sh               # 一键清除对应镜像（不会删除容器与 ./volumes 数据）
 ```
 
 | 文件 | 说明 |
@@ -204,7 +206,7 @@ docker compose logs -f
 | `DSH_WEB_PORT` | `3080` | 宿主机端口（映射到容器内 3080） |
 | `DSH_WEB_PLATFORM` | `linux/amd64` | `linux/amd64` 或 `linux/arm64`，必须与服务器架构一致 |
 | `ROOT_PASSWORD` | 空 | 容器 root 密码（仅用于容器内 `su`/运维）；为空时 root 被锁定（`passwd -l root`）。经 compose `secrets` 以文件挂载到 `/run/secrets/root_password`，**不进入容器环境变量**，`docker exec` 进去也看不到 |
-| `TZ` | `Asia/Shanghai` | 时区 |
+| `TZ` | `Asia/Shanghai` | 时区环境变量；compose 同时把宿主机 `/etc/localtime` 与 `/etc/timezone` 以 `:ro` 映射进容器（Linux 服务器上正常；注意 Windows Docker Desktop 的 VM `/etc/localtime` 是 UTC，绑定挂载会沿容器内软链覆盖 `Asia/Shanghai` 时区文件，导致 `date` 仍按 UTC 显示，Windows 本机调试时可去掉这两个时区文件映射只靠 `TZ`） |
 | `NODE_EXTRA_CA_CERTS` | 空 | 内网自签 CA 证书在容器内的路径（Node 不读系统证书库；需自行把证书挂载进容器） |
 | `DSH_TRUSTED_HOSTS` | 空 | **必填**：追加到 dsh Host 信任列表的地址（逗号分隔，如 `192.168.1.10,dsh.example.com`）。dsh 只自动信任容器自身网卡的地址，经宿主机 IP/域名/反向代理访问时不在列表内会直接返回 403 `forbidden`；填浏览器地址栏里用的主机名/IP 即可，不含端口（匹配忽略端口，已实测），可写多个 |
 | `DSH_PUBLIC_URL` | 空 | 对外访问地址（经反向代理/HTTPS 时填写），如 `https://dsh.example.com/` |
@@ -239,6 +241,23 @@ docker compose logs -f
 镜像内信息文件：`/opt/dsh-image/build-info.json`（dsh/node/go/python 版本、内置插件版本、额外插件规格、架构、构建时间）、`/opt/dsh-image/golden-sync-stamp`（同步标记：dsh 版本、Node 主版本、插件列表）；自定义镜像标签 `dsh.version`、`dsh.plugins`，OCI 标签 `org.opencontainers.image.*`（title/description/source/revision）。
 
 apt 已安装的常用工具：`ca-certificates curl wget git openssh-client unzip zip bzip2 xz-utils jq tzdata build-essential pkg-config gosu tini passwd less procps vim-tiny nano file rsync lsof tree iproute2`（另有 `tini`、`gosu`、`bash`）。
+
+### 5.3 持久化目录、用户配置（`~/.bashrc`）与自定义二进制工具
+
+compose 不使用命名卷，业务数据全部绑定挂载在部署目录的 `./volumes/` 下：
+
+| 宿主机路径 | 容器路径 | 用途 |
+|---|---|---|
+| `./volumes/dsh-home` | `/data` | dsh 数据与整个用户家目录（`/data` 内含 `home/`） |
+| `./volumes/workspace` | `/workspace` | 默认工作区 |
+| `./volumes/opt` | `/opt/custom` | 自定义二进制 / 工具目录（持久化，跨容器重建与镜像升级保留） |
+
+- **用户配置持久化**：`dsh` 用户 `HOME=/data/home`，因此 `~/.bashrc` 对应宿主机 `./volumes/dsh-home/home/.bashrc`，`~/.profile` 对应 `./volumes/dsh-home/home/.profile`，`~/.gitconfig`、`~/.npmrc`、`~/.ssh/` 同理。entrypoint 首次启动会从 `/etc/skel` 自动补齐缺失的 `.bashrc` 和 `.profile` 并修正属主为 `dsh:dsh`，**已有文件绝不覆盖**；直接在宿主机编辑对应文件或进容器编辑均可。手动进容器建议 `docker exec -it -u dsh dsh-web bash`（用 root 进去改的 `/root/.bashrc` 不在持久化卷内）。
+- **`.bashrc` 生效范围**：`.bashrc` 只对交互式非登录 bash 生效；登录 shell 读 `~/.profile`，Agent 工具常用的非交互 `bash -c` 两者都不读。因此工具的可执行搜索路径不要依赖 `.bashrc`，用下面的 `PATH` 机制。
+- **自定义二进制工具（拷贝即用）**：`/opt/custom/bin` 在 Dockerfile `ENV PATH` 中已前置，同时 `/etc/profile.d/zz-custom-path.sh` 覆盖登录 shell，entrypoint 也会兜底 `export`，因此对 PID 1、dsh 子进程、`docker exec` 的非交互/交互/登录 shell 全部生效，且不覆盖镜像原有 Node/Go 路径。
+  - 宿主机拷贝：把可执行文件放入 `./volumes/opt/bin/` 并 `chmod +x`，容器内直接输入文件名即可执行；成套工具可放 `./volumes/opt/<tool>/` 下并把入口程序放进 `bin/`（或软链接进 `bin/`）。
+  - 容器运行中拷贝：`docker cp <本地工具> dsh-web:/opt/custom/bin/`（实际落在宿主机 `./volumes/opt/bin/`，容器删除重建后仍在）。
+  - **为什么不整挂 `/opt`**：镜像的入口脚本（`/opt/dsh-image/entrypoint.sh`）、首次初始化与升级用的 golden 模板（`/opt/build-home`）、预热的 pnpm store（`/opt/pnpm`）都在 `/opt` 下；Docker 先挂载后执行 entrypoint，空宿主目录整挂 `/opt` 会直接让容器无法启动。因此自定义目录挂在 `/opt/custom`。
 
 ## 6. 构建、分发与离线导入
 
@@ -292,19 +311,18 @@ docker compose pull && docker compose up -d
 ## 7. 备份、恢复、升级与回滚
 
 > ⚠️ 备份文件包含**模型 API Key 与账号凭据**（`/data/home/.dsh/web-auth.json` 等），必须妥善保管、限制访问。
-> 备份正在运行的容器时，**先停止容器再复制卷**，保证会话数据库等文件完整。
+> 备份正在运行的容器时，**先停止容器再复制目录**，保证会话数据库等文件完整。
 
-卷名为 `<compose 项目名>_dsh-home` 与 `<compose 项目名>_workspace`（在部署目录下默认项目名即目录名，可用 `docker volume ls` 查看）。
+所有业务数据都在 compose 同级 `./volumes/` 目录下：`./volumes/dsh-home`（容器 `/data`）与 `./volumes/workspace`（容器 `/workspace`），直接在宿主机备份/恢复即可，无需操作 Docker 命名卷。
 
 ### 7.1 备份
 
 ```bash
 cd /opt/dsh-web
 docker compose stop
-docker run --rm -v "$(basename "$PWD")_dsh-home:/data:ro" -v "$PWD:/backup" alpine \
-  tar czf "/backup/dsh-home-$(date +%F).tar.gz" -C /data .
-docker run --rm -v "$(basename "$PWD")_workspace:/workspace:ro" -v "$PWD:/backup" alpine \
-  tar czf "/backup/dsh-workspace-$(date +%F).tar.gz" -C /workspace .
+mkdir -p backup
+tar czf "backup/dsh-home-$(date +%F).tar.gz" -C ./volumes/dsh-home .
+tar czf "backup/dsh-workspace-$(date +%F).tar.gz" -C ./volumes/workspace .
 docker compose start
 ```
 
@@ -312,10 +330,11 @@ docker compose start
 
 ```bash
 docker compose stop
-docker run --rm -v "$(basename "$PWD")_dsh-home:/data" -v "$PWD:/backup" alpine \
-  sh -c 'rm -rf /data/* /data/.[!.]* 2>/dev/null; tar xzf /backup/dsh-home-2026-12-27.tar.gz -C /data'
+# 恢复 dsh 数据（如工作区也要恢复，同理处理 ./volumes/workspace）
+rm -rf ./volumes/dsh-home/*
+tar xzf backup/dsh-home-2026-12-27.tar.gz -C ./volumes/dsh-home
 docker compose start
-# 卷内文件属主若异常，entrypoint 启动时会自动把 /data 修正为 dsh(1000)
+# 目录内文件属主若异常，entrypoint 启动时会自动把 /data 修正为 dsh(1000)；也可手动 chown -R 1000:1000 ./volumes
 ```
 
 ### 7.3 升级
@@ -331,7 +350,7 @@ docker compose start
 ### 7.4 回滚
 
 - **镜像回滚**：把 `.env` 的 `DSH_WEB_IMAGE` 改回旧标签（例如 `ghcr.io/wl-xiang/dsh-web:20261220-dsh0.3.0-rc.4` 或旧离线包 `docker load`），`docker compose up -d`；entrypoint 会把 profile 再次同步回旧镜像的插件版本，并产生新的 `web.bak-<ts>`。
-- **数据不兼容时**：若新版本改写了会话/配置数据导致旧版本无法读取，停止容器并用 7.1 的备份整体恢复卷；另外 `/data/home/.dsh/profiles/web.bak-<ts>` 里有升级前的 profile 副本，可手动替换回 `profiles/web`（先停容器）。
+- **数据不兼容时**：若新版本改写了会话/配置数据导致旧版本无法读取，停止容器并用 7.1 的备份整体恢复 `./volumes/dsh-home`；另外 `/data/home/.dsh/profiles/web.bak-<ts>` 里有升级前的 profile 副本，可手动替换回 `profiles/web`（先停容器）。
 - **profile 回退细节**：`web.bak-*` 保留最近 2 份，旧备份超出后会被自动清理。
 
 ## 8. 修改密码与重置
@@ -417,17 +436,18 @@ DOCKER_GID=999
 - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-### 11.2 把工作区改为宿主机目录
+### 11.2 `./volumes` 目录位置与权限
 
-取消 `docker-compose.yml` 里挂载宿主机目录的注释：
+compose 中所有业务挂载源都固定写在 `./volumes/` 下（`./volumes/dsh-home`、`./volumes/workspace`）。如果 `./volumes` 所在磁盘空间不足、想落到其他大盘，用宿主机软链接把子目录指过去即可，compose 文件无需改动：
 
-```yaml
-volumes:
-  - dsh-home:/data
-  - /srv/dsh/workspace:/workspace
+```bash
+mkdir -p /srv/dsh/workspace
+mv ./volumes/workspace/* /srv/dsh/workspace/ 2>/dev/null || true
+rmdir ./volumes/workspace
+ln -s /srv/dsh/workspace ./volumes/workspace
 ```
 
-宿主机目录的属主必须是 uid/gid 1000（或先 `chown -R 1000:1000 /srv/dsh/workspace`）；entrypoint 启动时会尽量把 `/data` 属主修正为 dsh，但不会递归改 `/workspace` 下大量文件的所有权，属主不对会导致 Agent 无法写入。
+宿主机目录属主需为 uid/gid 1000（或先 `chown -R 1000:1000 ./volumes`）；entrypoint 启动时会自动把 `/data` 属主递归修正为 dsh、把 `/workspace` 根目录属主改为 dsh，但不会递归改 `/workspace` 下大量已有文件的所有权，属主不对会导致 Agent 无法写入。
 
 ## 12. 版本适配表与默认值维护
 
