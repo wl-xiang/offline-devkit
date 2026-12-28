@@ -3,7 +3,7 @@
 # 校验并归一化 workflow 输入，生成构建矩阵与元数据
 #
 # 读取环境变量（由 workflow 提供；标签 / 定时触发时 inputs 为空，workflow 已回退默认值）：
-#   EVENT_NAME               workflow_dispatch / push / schedule
+#   EVENT_NAME               workflow_dispatch / push
 #   INPUT_DSH_VERSION        dsh 版本（固定版本或 latest）
 #   INPUT_DSH_EXTRA_PLUGINS  额外插件（英文逗号分隔，同 dsh plugin add 之后的规格）
 #   INPUT_RELEASE_TYPE       ghcr / artifact

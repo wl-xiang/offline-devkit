@@ -6,13 +6,16 @@
 #     - 未设置或为 latest：取 npm 上 @deepseek-ai/dsh@latest 的实际版本
 #     - 固定版本：取该版本，并先确认 npm 上确实存在
 #
-#   随后读取两个内置插件最新版本声明的适配范围（dsh-better-sidebar 的
-#   engines.dsh、dsh-web-startup-auth 的 peerDependencies["@deepseek-ai/dsh"]），
+#   随后读取两个内置插件【构建实际安装的固定版本】（取自 Dockerfile 的
+#   SIDEBAR_VERSION / AUTH_PLUGIN_VERSION，可用同名环境变量覆盖）声明的适配范围
+#   （dsh-better-sidebar 的 engines.dsh、dsh-web-startup-auth 的 peerDependencies["@deepseek-ai/dsh"]），
 #   按 dsh 自身的 semver 语义（includePrerelease）比对。任一个不满足立即失败，
-#   避免白跑一趟完整构建。
+#   避免白跑一趟完整构建。不检查插件 @latest，避免插件发布新版后误判固定组合。
 #
 #   输入：DSH_VERSION_REQUESTED（可选，默认 latest）
 #         DSH_DEFAULT_VERSION（可选，用于提示信息）
+#         DOCKERFILE_PATH（可选，默认 scripts/dsh-web-builder/docker/Dockerfile）
+#         SIDEBAR_VERSION / AUTH_PLUGIN_VERSION（可选，覆盖 Dockerfile 中的固定版本）
 #   输出：$GITHUB_OUTPUT 写入 resolved_version=<实际要安装的 dsh 版本>
 # =============================================================================
 set -euo pipefail
@@ -66,25 +69,34 @@ else
   log "使用固定版本 ${DSH_PKG}@${target_dsh}（npm 上存在）"
 fi
 
-sidebar_version="$(npm view "${SIDEBAR_PKG}@latest" version 2>/dev/null | tr -d '[:space:]')"
-[ -n "${sidebar_version}" ] || die "无法查询 ${SIDEBAR_PKG}@latest 的版本"
-sidebar_range="$(npm view "${SIDEBAR_PKG}@${sidebar_version}" engines.dsh 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-log "${SIDEBAR_PKG}@${sidebar_version} engines.dsh = ${sidebar_range:-<空>}"
+# 内置插件版本必须与 Dockerfile 实际安装的版本一致（validate-inputs.sh 同样读取这两个 ARG）
+dockerfile_path="${DOCKERFILE_PATH:-scripts/dsh-web-builder/docker/Dockerfile}"
+read_arg() {
+  [ -f "$2" ] || return 0
+  awk -F= -v k="$1" '$0 ~ "^ARG " k "=" {print $2; exit}' "$2" | tr -d '[:space:]'
+}
+sidebar_version="${SIDEBAR_VERSION:-$(read_arg SIDEBAR_VERSION "${dockerfile_path}")}"
+auth_version="${AUTH_PLUGIN_VERSION:-$(read_arg AUTH_PLUGIN_VERSION "${dockerfile_path}")}"
+[ -n "${sidebar_version}" ] || die "无法确定 ${SIDEBAR_PKG} 固定版本（检查 ${dockerfile_path} 的 SIDEBAR_VERSION 或传 SIDEBAR_VERSION）"
+[ -n "${auth_version}" ] || die "无法确定 ${AUTH_PKG} 固定版本（检查 ${dockerfile_path} 的 AUTH_PLUGIN_VERSION 或传 AUTH_PLUGIN_VERSION）"
 
-auth_version="$(npm view "${AUTH_PKG}@latest" version 2>/dev/null | tr -d '[:space:]')"
-[ -n "${auth_version}" ] || die "无法查询 ${AUTH_PKG}@latest 的版本"
+sidebar_range="$(npm view "${SIDEBAR_PKG}@${sidebar_version}" engines.dsh 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+[ -n "${sidebar_range}" ] || die "无法查询 ${SIDEBAR_PKG}@${sidebar_version} 的 engines.dsh"
+log "${SIDEBAR_PKG}@${sidebar_version}（固定版本）engines.dsh = ${sidebar_range:-<空>}"
+
 auth_range="$(npm view "${AUTH_PKG}@${auth_version}" peerDependencies --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s);process.stdout.write(String(p["@deepseek-ai/dsh"]||""))}catch{process.stdout.write("")}})' \
   | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-log "${AUTH_PKG}@${auth_version} peer @deepseek-ai/dsh = ${auth_range:-<空>}"
+[ -n "${auth_range}" ] || die "无法查询 ${AUTH_PKG}@${auth_version} 的 peerDependencies"
+log "${AUTH_PKG}@${auth_version}（固定版本）peer @deepseek-ai/dsh = ${auth_range:-<空>}"
 
 failed=0
 if ! satisfies "${target_dsh}" "${sidebar_range}"; then
-  printf '[latest-compat] %s@latest 声明适配范围 %s，不包含 dsh %s\n' "${SIDEBAR_PKG}" "${sidebar_range:-<空>}" "${target_dsh}" >&2
+  printf '[latest-compat] %s@%s 声明适配范围 %s，不包含 dsh %s\n' "${SIDEBAR_PKG}" "${sidebar_version}" "${sidebar_range:-<空>}" "${target_dsh}" >&2
   failed=1
 fi
 if ! satisfies "${target_dsh}" "${auth_range}"; then
-  printf '[latest-compat] %s@latest 声明适配范围 %s，不包含 dsh %s\n' "${AUTH_PKG}" "${auth_range:-<空>}" "${target_dsh}" >&2
+  printf '[latest-compat] %s@%s 声明适配范围 %s，不包含 dsh %s\n' "${AUTH_PKG}" "${auth_version}" "${auth_range:-<空>}" "${target_dsh}" >&2
   failed=1
 fi
 

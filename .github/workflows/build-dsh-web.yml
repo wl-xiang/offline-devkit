@@ -7,12 +7,10 @@
 #     - 冒烟测试（11 项断言）      scripts/smoke-test.sh
 #     - 导出离线镜像包（artifact） scripts/pack-artifact.sh
 #     - 合并多架构标签（ghcr）     scripts/merge-manifest.sh
-#     - 每周上游新版本检查         scripts/check-upstream.sh
 #
 #   触发方式：
 #     - 手动 workflow_dispatch（dsh_version / dsh_extra_plugins / release_type / platforms）
 #     - 推送 w* 标签（如 w2026.12.27）→ 等价于默认输入 + 额外推送同名镜像标签
-#     - 每周一 09:00（北京时间）定时检查上游 dsh 新版本，只开 Issue 提醒，不构建
 # =============================================================================
 name: Build DSH Web Image
 
@@ -48,13 +46,10 @@ on:
   push:
     tags:
       - 'w*'
-  schedule:
-    # 每周一 09:00（北京时间），UTC 周一 01:00
-    - cron: '0 1 * * 1'
 
 # 同一工作流串行执行；不取消进行中的运行（避免打断正在推送/导出的构建）
 concurrency:
-  group: build-dsh-web-${{ github.event_name == 'schedule' && 'upstream' || github.ref }}
+  group: build-dsh-web-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -92,7 +87,7 @@ jobs:
         id: validate
         env:
           EVENT_NAME: ${{ github.event_name }}
-          # 只有手动触发才有 inputs；标签推送与定时触发回退为空，由脚本取默认值
+          # 只有手动触发才有 inputs；标签推送回退为空，由脚本取默认值
           INPUT_DSH_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.dsh_version || '' }}
           INPUT_DSH_EXTRA_PLUGINS: ${{ github.event_name == 'workflow_dispatch' && inputs.dsh_extra_plugins || '' }}
           INPUT_RELEASE_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_type || '' }}
@@ -304,24 +299,3 @@ jobs:
           HAS_ARM64: ${{ needs.prepare.outputs.has_arm64 }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: bash scripts/dsh-web-builder/scripts/merge-manifest.sh
-
-  # ---------------------------------------------------------------------------
-  # 4. 定时：检查上游 dsh 新版本（只开 Issue 提醒，不自动构建）
-  # ---------------------------------------------------------------------------
-  check-upstream:
-    name: 检查上游 dsh 新版本
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 检查上游新版本并提醒
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/dsh-web-builder/scripts/check-upstream.sh

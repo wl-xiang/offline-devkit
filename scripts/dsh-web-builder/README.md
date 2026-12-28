@@ -103,7 +103,8 @@ docker compose logs -f
 |---|---|
 | `workflow_dispatch`（手动） | 仓库 **Actions → Build DSH Web Image → Run workflow**，在表单中选择/填写参数后运行 |
 | 推送 `w*` 标签 | 等价于全部使用默认参数（`dsh_version=0.3.0-rc.5`、无额外插件、`release_type=ghcr`、`platforms=linux/amd64`），并在合并标签阶段额外推送与被推送 Git 标签同名的镜像标签（例如推送 `w2026.12.27` → 镜像标签 `w2026.12.27`） |
-| `schedule` | 每周一 09:00（北京时间，UTC cron `0 1 * * 1`）检查上游 dsh 新版本，**只创建提醒 Issue，不构建** |
+
+> 原 `schedule` 每周定时检查上游任务已取消，不再自动触发或创建 Issue；`scripts/check-upstream.sh` 仅保留供需要时本地手动执行（`--dry-run` 只打印不创建）。
 
 ### 3.2 输入参数
 
@@ -118,9 +119,9 @@ docker compose logs -f
 
 ### 3.3 每次运行做了什么
 
-1. **prepare**：校验输入 → 展开平台矩阵（AMD64 → `ubuntu-24.04`，ARM64 → 原生 ARM64 运行机 `ubuntu-24.04-arm`，不用 QEMU）→ **版本预检**：
-   - 固定版本：确认 npm 上存在该版本，且两个内置插件最新版本声明的适配范围包含它，否则立即失败；
-   - `latest`：解析 npm latest 实际版本并按 dsh 自身的 semver 语义（`includePrerelease`）比对两个内置插件的适配范围，不满足立即失败并提示等待插件适配或改用固定版本。
+1. **prepare**：校验输入 → 展开平台矩阵（AMD64 → `ubuntu-24.04`，ARM64 → 原生 ARM64 运行机 `ubuntu-24.04-arm`，不用 QEMU）→ **版本预检**（比对 Dockerfile 中固定的 `SIDEBAR_VERSION` / `AUTH_PLUGIN_VERSION` 所声明的适配范围）：
+   - 固定版本：确认 npm 上存在该版本，且两个内置插件固定版本声明的适配范围包含它，否则立即失败；
+   - `latest`：解析 npm latest 实际版本并按 dsh 自身的 semver 语义（`includePrerelease`）比对两个内置插件固定版本的适配范围，不满足立即失败并提示等待插件适配或改用固定版本。
 2. **build-test**（每平台并行，互不取消）：buildx 构建本地镜像（GHA 层缓存，关闭 provenance/SBOM 附加清单以便旧版 Docker 导入）→ **冒烟测试 11 项断言**（`scripts/smoke-test.sh`，经映射端口从容器外发起请求）。
 3. 通过后按 `release_type` 产出：
    - `ghcr` → 推送单架构标签 `<日期>-dsh<版本>-<架构>`；
@@ -177,9 +178,9 @@ docker compose logs -f
 
 > Actions 运行页的 **Summary** 会给出本次构建的参数、产物名称、镜像引用、包内结构与 4 步部署命令；artifact 模式下包内结构与该摘要一致。
 
-### 3.6 定时检查上游（只提醒）
+### 3.6 上游版本检查（定时任务已取消）
 
-每周一 09:00（北京时间）运行 `scripts/check-upstream.sh`：读取 workflow 中 `dsh_version` 默认值，查询 npm 上的 dsh 版本与两个内置插件最新版本的适配范围，若存在「高于默认值且两个插件都已声明适配」的版本，且没有同内容的未关闭 Issue（标签 `dsh-upstream`），就创建一个提醒 Issue（含新版本号、插件适配范围、当前默认值与需要同步修改的三处位置）。**只提醒，不自动构建**；插件尚未适配的更高版本（如当前 `0.4.0-rc.1` 不被 auth 插件 `<0.4.0-0` 接受）不会触发误报。
+原「每周一 09:00（北京时间）」自动运行 `scripts/check-upstream.sh` 的定时触发及 workflow 中的 `check-upstream` job 已取消，不会自动创建提醒 Issue。该脚本保留在仓库中供手动检查：本地配置好 `GH_TOKEN`、`GITHUB_REPOSITORY` 后执行 `bash scripts/check-upstream.sh`（加 `--dry-run` 仅打印不创建 Issue）。
 
 ---
 
@@ -450,7 +451,7 @@ npm 上已有更高版本（例如 `next` 通道的 `0.4.0-rc.1`），但内置�
 2. Dockerfile：`DSH_VERSION`、`DSH_LABEL_VERSION`、`SIDEBAR_VERSION`、`AUTH_PLUGIN_VERSION` 默认值（以及 `validate-inputs.sh`、`check-upstream.sh` 内的兜底默认值）；
 3. 本 README 的版本适配表。
 
-变更后按 `AGENTS.md` 用 `gh workflow run build-dsh-web.yml` 触发一次构建并跑冒烟测试确认。每周定时检查会在出现「插件已声明适配且高于默认值」的新版本时自动开 Issue（标签 `dsh-upstream`）提醒前移。
+变更后按 `AGENTS.md` 用 `gh workflow run build-dsh-web.yml` 触发一次构建并跑冒烟测试确认（上游定时检查已取消，需要时手动运行 `scripts/check-upstream.sh` 检查上游适配情况）。
 
 ## 13. 已知限制
 

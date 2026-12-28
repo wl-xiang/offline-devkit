@@ -23,7 +23,7 @@
 | [IDE Remote Server Download](.github/workflows/ide_remote_server_download.yml) | 离线下载 Zed / VS Code 远程开发 Server，并整理为客户端可识别的文件名 / 目录结构 | `zed-remote-server-*` / `vscode-remote-server-*` | [docs/ide-remote-server-download.md](docs/ide-remote-server-download.md) |
 | [Clean Workflow Run History](.github/workflows/cleanup-run-history.yml) | 按保留条数或保留天数清理 Actions 运行记录（支持预演） | 无 | [docs/cleanup-run-history.md](docs/cleanup-run-history.md) |
 
-> 除 `Build DSH Web Image` 支持 `w*` 标签触发与每周一 09:00 上游新版本检查外，其余工作流均为手动触发。
+> 除 `Build DSH Web Image` 支持推送 `w*` 标签触发外，其余工作流均为手动触发（`Build DSH Web Image` 原有的每周上游版本检查定时任务已取消）。
 
 ## 文档
 
