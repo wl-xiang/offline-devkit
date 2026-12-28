@@ -143,16 +143,20 @@ fi
 
 log "platforms=${platforms_csv} release_type=${release_type} dsh_version=${dsh_version} extra_plugins=${extra_plugins:-<无>}"
 
-# ---- 镜像 dsh.plugins 标签：内置插件版本取自 Dockerfile，再拼上额外插件 -------
-dockerfile_path="${DOCKERFILE_PATH:-scripts/dsh-web-builder/docker/Dockerfile}"
-sidebar_ver=""
-auth_ver=""
-if [ -f "${dockerfile_path}" ]; then
+# ---- 镜像 dsh.plugins 标签：按 dsh_version 映射初始组合（latest 最终由 precheck 覆写输出） ----
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./builtin-plugin-matrix.sh
+source "${SCRIPT_DIR}/builtin-plugin-matrix.sh"
+if [ "${dsh_version}" = "latest" ]; then
+  dockerfile_path="${DOCKERFILE_PATH:-scripts/dsh-web-builder/docker/Dockerfile}"
   sidebar_ver="$(awk -F= '/^ARG SIDEBAR_VERSION=/{print $2; exit}' "${dockerfile_path}" | tr -d '[:space:]')"
   auth_ver="$(awk -F= '/^ARG AUTH_PLUGIN_VERSION=/{print $2; exit}' "${dockerfile_path}" | tr -d '[:space:]')"
+  [ -n "${sidebar_ver}" ] && [ -n "${auth_ver}" ] || die "无法从 ${dockerfile_path} 读取内置插件默认版本"
+else
+  select_builtin_plugins "${dsh_version}"
+  sidebar_ver="${BUILTIN_SIDEBAR_VERSION}"
+  auth_ver="${BUILTIN_AUTH_PLUGIN_VERSION}"
 fi
-[ -n "${sidebar_ver}" ] || die "无法从 ${dockerfile_path} 读取 SIDEBAR_VERSION"
-[ -n "${auth_ver}" ] || die "无法从 ${dockerfile_path} 读取 AUTH_PLUGIN_VERSION"
 plugins_label="dsh-better-sidebar@${sidebar_ver},dsh-web-startup-auth@${auth_ver}"
 if [ -n "${extra_plugins}" ]; then
   plugins_label="${plugins_label},${extra_plugins}"

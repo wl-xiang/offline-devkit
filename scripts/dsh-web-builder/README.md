@@ -112,18 +112,19 @@ docker compose logs -f
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 / 示例 |
 |---|---|---|---|---|
-| `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`latest`。默认值是维护者手动维护的固定版本（插件均声明适配的最高版本），**不是 `latest`**。选 `latest` 时先做兼容性预检，通过后安装 npm latest 对应的确切版本并固定进镜像 |
+| `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`0.4.0-rc.1`、`latest`。默认值 `0.3.0-rc.5` 是两个内置插件均原生声明适配的固定版本；选 `0.4.0-rc.1` 时自动联动 `sidebar@0.37.0`（官方适配 0.4）并对 `auth@0.2.2` 启用官方 `allow-version` 豁免实测；选 `latest` 时先解析 npm latest 实际版本再按版本线映射预检 |
 | `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
 | `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
 | `platforms` | choice | 是 | `linux/amd64` | 下拉单选：`linux/amd64`（仅 AMD64）、`linux/arm64`（仅 ARM64）或 `linux/amd64,linux/arm64`（双平台选项，由 `validate-inputs.sh` 按逗号切分展开为两个平台矩阵） |
 
-> 平台参数用字符串而不是 `choice`：Actions 的 `choice` 不支持多选。由标签或定时触发时 `inputs` 为空，工作流已为每个参数写明回退默认值。
+> Actions 的 `choice` 不支持多选，因此双平台用单个逗号分隔选项 `linux/amd64,linux/arm64` 表达；由标签触发时 `inputs` 为空，工作流已为每个参数写明回退默认值。
 
 ### 3.3 每次运行做了什么
 
-1. **prepare**：校验输入 → 展开平台矩阵（AMD64 → `ubuntu-24.04`，ARM64 → 原生 ARM64 运行机 `ubuntu-24.04-arm`，不用 QEMU）→ **版本预检**（比对 Dockerfile 中固定的 `SIDEBAR_VERSION` / `AUTH_PLUGIN_VERSION` 所声明的适配范围）：
-   - 固定版本：确认 npm 上存在该版本，且两个内置插件固定版本声明的适配范围包含它，否则立即失败；
-   - `latest`：解析 npm latest 实际版本并按 dsh 自身的 semver 语义（`includePrerelease`）比对两个内置插件固定版本的适配范围，不满足立即失败并提示等待插件适配或改用固定版本。
+1. **prepare**：校验输入 → 展开平台矩阵（AMD64 → `ubuntu-24.04`，ARM64 → 原生 ARM64 运行机 `ubuntu-24.04-arm`，不用 QEMU）→ **版本预检与内置插件联动**（`builtin-plugin-matrix.sh` 按目标 dsh 版本线选择插件版本）：
+   - 固定版本：确认 npm 上存在该版本；`dsh-better-sidebar` 必须原生声明 `engines.dsh` 包含目标版本；
+   - `dsh-web-startup-auth`：声明的 peer 范围包含目标版本时原生安装（如 `0.3.0-rc.5` 配 `auth@0.2.2`）；对 `0.4` 线尚未声明适配的 `auth@0.2.2`，映射表开启 `allow_auth_version_exemption=true`，由 Dockerfile 执行官方 `dsh plugin allow-version ... --accept-risk` 豁免安装做试验性实测（作者 issue #64 提供官方豁免方式，最终能否工作由构建期 `--dump-config` 预检和运行时 11 项冒烟断言裁决）；
+   - `latest`：先解析 npm latest 的实际版本，再按上述版本线映射插件组合。
 2. **build-test**（每平台并行，互不取消）：buildx 构建本地镜像（GHA 层缓存，关闭 provenance/SBOM 附加清单以便旧版 Docker 导入）→ **冒烟测试 11 项断言**（`scripts/smoke-test.sh`，经映射端口从容器外发起请求）。
 3. 通过后按 `release_type` 产出：
    - `ghcr` → 推送单架构标签 `<日期>-dsh<版本>-<架构>`；
@@ -233,8 +234,9 @@ docker compose logs -f
 | `GO_SHA256_AMD64` / `GO_SHA256_ARM64` | 实际校验值 | Go 安装包 SHA256 |
 | `DSH_VERSION` | `0.3.0-rc.5` | dsh 版本；传空字符串表示 `@latest`（workflow 始终传入预检解析后的确切版本） |
 | `DSH_LABEL_VERSION` | `0.3.0-rc.5` | 写入镜像标签 `dsh.version` 的版本号 |
-| `SIDEBAR_VERSION` | `0.36.0` | 内置插件 `dsh-better-sidebar` 版本（精确固定） |
+| `SIDEBAR_VERSION` | `0.36.0` | 内置插件 `dsh-better-sidebar` 版本（精确固定；workflow 按 `dsh_version` 自动传 `0.3.x→0.36.0`、`0.4.x→0.37.0`） |
 | `AUTH_PLUGIN_VERSION` | `0.2.2` | 内置插件 `dsh-web-startup-auth` 版本（精确固定） |
+| `ALLOW_AUTH_VERSION_EXEMPTION` | `false` | `true` 时先执行 `dsh plugin --profile web allow-version <auth>@<版本> --dsh-version <dsh版本> --accept-risk` 再安装 auth 插件（仅 workflow 对未原生声明适配的组合显式开启） |
 | `DSH_EXTRA_PLUGINS` | 空 | 英文逗号分隔的额外插件规格（仅作为环境变量由 `install-plugins.sh` 读取，不拼进 shell 命令） |
 | `PLUGIN_INSTALL_TIMEOUT` | `900` | 单个额外插件安装超时秒数 |
 
@@ -451,25 +453,23 @@ ln -s /srv/dsh/workspace ./volumes/workspace
 
 ## 12. 版本适配表与默认值维护
 
-当前版本事实（核实于 2026-12-27）：
+当前版本事实（核实于 2026-12-29）：
 
-| 组件 | 默认版本 | 适配范围 | 说明 |
+| 目标 dsh 线 | `dsh-better-sidebar` | `dsh-web-startup-auth` | 兼容方式 |
 |---|---|---|---|
-| `@deepseek-ai/dsh` | `0.3.0-rc.5` | — | 两个内置插件均已声明适配的最高 dsh 版本；这是 workflow `dsh_version` 的默认值（手动维护的固定值） |
-| `dsh-better-sidebar` | `0.36.0` | `engines.dsh: >=0.3.0-rc.1 <0.4.0` | 内置插件 |
-| `dsh-web-startup-auth` | `0.2.2` | `peer @deepseek-ai/dsh: >=0.1.7-rc.1 <0.4.0-0` | 内置插件，提供登录鉴权 |
-| Node.js | `26.15.1` | dsh engines: `^24.22.3 \|\| >=26.13.1` | LTS |
-| Go | `1.27.5` | — | |
-| Python | `3.13` | — | 基础镜像自带 |
-| pnpm | `12.31.0` | — | `dsh plugin` 依赖 |
+| `0.3.x`（默认 `0.3.0-rc.5`） | `0.36.0`（`engines.dsh: >=0.3.0-rc.1 <0.4.0`） | `0.2.2`（`peer: >=0.1.7-rc.1 <0.4.0-0`） | 两者均**原生声明适配** |
+| `0.4.x`（选项 `0.4.0-rc.1`） | `0.37.0`（`engines.dsh: >=0.4.0-rc.1 <0.5.0`，官方 Release 明确标注「DSH 0.4 适配」） | `0.2.2`（`peer` 仍 `<0.4.0-0`，作者 issue #64 未关闭） | sidebar 原生适配 + auth 官方 `allow-version` **豁免实测** |
 
-npm 上已有更高版本（例如 `next` 通道的 `0.4.0-rc.1`），但内置插件尚未声明适配，因此**没有**纳入默认值。
+公共运行时版本：Node.js `26.15.1`（满足 dsh 与 sidebar 0.37.0 的 `^24.22.3 || >=26.13.1`）、Go `1.27.5`、Python `3.13`、pnpm `12.31.0`。
+
+> 关于 auth 0.2.2 在 dsh 0.4 上的说明：截至 2026-12-29，官方仓库 `GDWhisper/dsh-web-startup-auth` 最高版本仍是 `0.2.2`，README 写明当前基线 `0.3.0-rc.5`、超出 `<0.4.0-0` 会被跳过；open issue #64 给出了 dsh 0.4 的 `allow-version` 官方豁免命令。`dsh_version=0.4.0-rc.1` 正是用来实测「豁免后 auth 能否正常挂载、注册、登录、重启」的试验选项，不改动默认的 `0.3.0-rc.5` 稳定组合。
 
 **默认值的维护方法**（平时不需要任何自动更新，由维护者手动维护）：
 
 1. workflow：`.github/workflows/build-dsh-web.yml` 中 `dsh_version` 的 `options` 与 `default`，以及 `prepare` 步骤环境变量 `DSH_DEFAULT_VERSION`；
-2. Dockerfile：`DSH_VERSION`、`DSH_LABEL_VERSION`、`SIDEBAR_VERSION`、`AUTH_PLUGIN_VERSION` 默认值（以及 `validate-inputs.sh`、`check-upstream.sh` 内的兜底默认值）；
-3. 本 README 的版本适配表。
+2. 插件映射表：`scripts/dsh-web-builder/scripts/builtin-plugin-matrix.sh`（按 dsh 版本线联动 sidebar / auth / 豁免开关）；
+3. Dockerfile：`DSH_VERSION`、`DSH_LABEL_VERSION`、`SIDEBAR_VERSION`、`AUTH_PLUGIN_VERSION` 默认值（以及 `validate-inputs.sh`、`check-latest-compat.sh` 内的兜底默认值）；
+4. 本 README 的版本适配表。
 
 变更后按 `AGENTS.md` 用 `gh workflow run build-dsh-web.yml` 触发一次构建并跑冒烟测试确认（上游定时检查已取消，需要时手动运行 `scripts/check-upstream.sh` 检查上游适配情况）。
 

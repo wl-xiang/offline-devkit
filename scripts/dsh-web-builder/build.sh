@@ -86,7 +86,23 @@ else
 fi
 [[ -n "${DSH_LABEL_VERSION}" ]] || die "无法从 Dockerfile 读取 DSH_LABEL_VERSION 默认值"
 
-build_args=(--build-arg "DSH_LABEL_VERSION=${DSH_LABEL_VERSION}")
+# 内置插件版本按目标 dsh 版本线联动（与 workflow 共用同一份映射表）
+# shellcheck source=scripts/builtin-plugin-matrix.sh
+source "${SCRIPT_DIR}/scripts/builtin-plugin-matrix.sh"
+select_builtin_plugins "${DSH_LABEL_VERSION}"
+SIDEBAR_VERSION="${SIDEBAR_VERSION:-${BUILTIN_SIDEBAR_VERSION}}"
+AUTH_PLUGIN_VERSION="${AUTH_PLUGIN_VERSION:-${BUILTIN_AUTH_PLUGIN_VERSION}}"
+ALLOW_AUTH_VERSION_EXEMPTION="${ALLOW_AUTH_VERSION_EXEMPTION:-${BUILTIN_ALLOW_AUTH_EXEMPTION}}"
+if [[ "${ALLOW_AUTH_VERSION_EXEMPTION}" == "true" ]]; then
+  log "注意：将为 dsh-web-startup-auth@${AUTH_PLUGIN_VERSION} 启用 allow-version 精确版本豁免（试验性实测）"
+fi
+
+build_args=(
+  --build-arg "DSH_LABEL_VERSION=${DSH_LABEL_VERSION}"
+  --build-arg "SIDEBAR_VERSION=${SIDEBAR_VERSION}"
+  --build-arg "AUTH_PLUGIN_VERSION=${AUTH_PLUGIN_VERSION}"
+  --build-arg "ALLOW_AUTH_VERSION_EXEMPTION=${ALLOW_AUTH_VERSION_EXEMPTION}"
+)
 case "${VERSION_MODE}" in
   default) ;;  # 不传 DSH_VERSION，沿用 Dockerfile 默认固定版本
   latest)  build_args+=(--build-arg "DSH_VERSION=") ;;       # 显式传空 = 安装 npm @latest
@@ -98,9 +114,7 @@ esac
 [[ -n "${GO_DL_MIRROR}" ]] && build_args+=(--build-arg "GO_DL_MIRROR=${GO_DL_MIRROR}")
 [[ -n "${DOCKER_CLI_MIRROR}" ]] && build_args+=(--build-arg "DOCKER_CLI_MIRROR=${DOCKER_CLI_MIRROR}")
 
-# 额外插件参与 dsh.plugins 标签
-SIDEBAR_VERSION="$(sed -n 's/^ARG SIDEBAR_VERSION=//p' "${DOCKER_DIR}/Dockerfile" | head -n1)"
-AUTH_PLUGIN_VERSION="$(sed -n 's/^ARG AUTH_PLUGIN_VERSION=//p' "${DOCKER_DIR}/Dockerfile" | head -n1)"
+# 额外插件参与 dsh.plugins 标签（内置插件版本已在上方按版本线解析）
 PLUGINS_LABEL="dsh-better-sidebar@${SIDEBAR_VERSION},dsh-web-startup-auth@${AUTH_PLUGIN_VERSION}"
 [[ -n "${DSH_EXTRA_PLUGINS}" ]] && PLUGINS_LABEL="${PLUGINS_LABEL},${DSH_EXTRA_PLUGINS}"
 

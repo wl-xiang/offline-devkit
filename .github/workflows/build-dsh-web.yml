@@ -18,12 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       dsh_version:
-        description: 'dsh 版本（latest = 安装 npm latest，构建前会校验内置插件是否声明适配）'
+        description: 'dsh 版本（0.4.0-rc.1 自动联动 sidebar 0.37.0 并对 auth 0.2.2 启用 allow-version 豁免实测；latest = 预检解析 npm latest）'
         type: choice
         required: true
         default: '0.3.0-rc.5'
         options:
           - '0.3.0-rc.5'
+          - '0.4.0-rc.1'
           - latest
       dsh_extra_plugins:
         description: '额外插件（英文逗号分隔的 npm 规格，如 pkg-a@1.0.0,pkg-b@latest；可留空）'
@@ -77,8 +78,11 @@ jobs:
       dsh_version: ${{ steps.validate.outputs.dsh_version }}
       dsh_default_version: ${{ steps.validate.outputs.dsh_default_version }}
       resolved_version: ${{ steps.precheck.outputs.resolved_version }}
+      sidebar_version: ${{ steps.precheck.outputs.sidebar_version }}
+      auth_plugin_version: ${{ steps.precheck.outputs.auth_plugin_version }}
+      allow_auth_version_exemption: ${{ steps.precheck.outputs.allow_auth_version_exemption }}
       extra_plugins: ${{ steps.validate.outputs.extra_plugins }}
-      plugins_label: ${{ steps.validate.outputs.plugins_label }}
+      plugins_label: ${{ steps.precheck.outputs.plugins_label }}
       image_name: ${{ steps.validate.outputs.image_name }}
       date: ${{ steps.validate.outputs.date }}
       short_sha: ${{ steps.validate.outputs.short_sha }}
@@ -107,6 +111,7 @@ jobs:
         env:
           DSH_VERSION_REQUESTED: ${{ steps.validate.outputs.dsh_version }}
           DSH_DEFAULT_VERSION: ${{ steps.validate.outputs.dsh_default_version }}
+          EXTRA_PLUGINS: ${{ steps.validate.outputs.extra_plugins }}
         run: bash scripts/dsh-web-builder/scripts/check-latest-compat.sh
 
       - name: 输出摘要
@@ -119,7 +124,8 @@ jobs:
           SUMMARY_VERSION: ${{ steps.precheck.outputs.resolved_version }}
           SUMMARY_DATE: ${{ steps.validate.outputs.date }}
           SUMMARY_IMAGE_NAME: ${{ steps.validate.outputs.image_name }}
-          SUMMARY_PLUGINS: ${{ steps.validate.outputs.plugins_label }}
+          SUMMARY_PLUGINS: ${{ steps.precheck.outputs.plugins_label }}
+          SUMMARY_AUTH_EXEMPTION: ${{ steps.precheck.outputs.allow_auth_version_exemption }}
         run: |
           {
             echo "## 🐳 DSH Web 镜像构建"
@@ -133,6 +139,9 @@ jobs:
             echo "| 目标平台 | \`${SUMMARY_PLATFORMS}\` |"
             echo "| 镜像名称 | \`${SUMMARY_IMAGE_NAME}\` |"
             echo "| 内置 + 额外插件 | \`${SUMMARY_PLUGINS}\` |"
+            if [ "${SUMMARY_AUTH_EXEMPTION}" = "true" ]; then
+              echo "| 鉴权插件兼容方式 | ⚠️ 官方 allow-version 精确版本豁免（--accept-risk 试验性实测，原生 peer 尚未声明支持该 dsh 版本） |"
+            fi
             echo ""
             if [ "${SUMMARY_RELEASE}" = "artifact" ]; then
               echo "### 📥 如何获取离线镜像包"
@@ -196,6 +205,9 @@ jobs:
           build-args: |
             DSH_VERSION=${{ needs.prepare.outputs.resolved_version }}
             DSH_LABEL_VERSION=${{ needs.prepare.outputs.resolved_version }}
+            SIDEBAR_VERSION=${{ needs.prepare.outputs.sidebar_version }}
+            AUTH_PLUGIN_VERSION=${{ needs.prepare.outputs.auth_plugin_version }}
+            ALLOW_AUTH_VERSION_EXEMPTION=${{ needs.prepare.outputs.allow_auth_version_exemption }}
             DSH_EXTRA_PLUGINS=${{ needs.prepare.outputs.extra_plugins }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

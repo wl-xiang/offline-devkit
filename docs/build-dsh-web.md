@@ -14,7 +14,7 @@
 
 | 参数 | 必填 | 取值 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `dsh_version` | 是 | `0.3.0-rc.5` / `latest` | `0.3.0-rc.5` | 手动维护的固定默认值（内置插件均已适配的最高版本），**不是 `latest`**；选择 `latest` 时构建前会做兼容性预检，通过后按解析到的确定版本构建 |
+| `dsh_version` | 是 | `0.3.0-rc.5` / `0.4.0-rc.1` / `latest` | `0.3.0-rc.5` | 下拉 choice。默认 `0.3.0-rc.5`（内置插件均原生适配）；`0.4.0-rc.1` 自动联动 `dsh-better-sidebar@0.37.0`（官方适配 0.4），并对尚未声明适配 0.4 的 `dsh-web-startup-auth@0.2.2` 使用 dsh 官方 `allow-version` 精确版本豁免做试验性实测（以构建期预检与 11 项冒烟裁决）；`latest` 先解析实际版本再按对应版本线映射 |
 | `dsh_extra_plugins` | 否 | 文本 | 空 | 英文逗号分隔的额外插件规格，内容即 `dsh plugin --profile web add` 后面的部分，例如 `pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git` |
 | `release_type` | 是 | `ghcr` / `artifact` | `ghcr` | `ghcr` 推送到 GitHub Container Registry；`artifact` 导出离线镜像包作为 Artifact（保留 14 天） |
 | `platforms` | 是 | 下拉 choice：`linux/amd64` / `linux/arm64` / `linux/amd64,linux/arm64` | `linux/amd64` | 目标平台（下拉菜单单选；选 `linux/amd64,linux/arm64` 表示双平台，自动展开为两个并行构建矩阵） |

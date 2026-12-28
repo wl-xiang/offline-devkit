@@ -6,17 +6,18 @@
 #     - 未设置或为 latest：取 npm 上 @deepseek-ai/dsh@latest 的实际版本
 #     - 固定版本：取该版本，并先确认 npm 上确实存在
 #
-#   随后读取两个内置插件【构建实际安装的固定版本】（取自 Dockerfile 的
-#   SIDEBAR_VERSION / AUTH_PLUGIN_VERSION，可用同名环境变量覆盖）声明的适配范围
-#   （dsh-better-sidebar 的 engines.dsh、dsh-web-startup-auth 的 peerDependencies["@deepseek-ai/dsh"]），
-#   按 dsh 自身的 semver 语义（includePrerelease）比对。任一个不满足立即失败，
-#   避免白跑一趟完整构建。不检查插件 @latest，避免插件发布新版后误判固定组合。
+#   内置插件版本由同目录 builtin-plugin-matrix.sh 按目标 dsh 版本线映射（可用环境变量
+#   SIDEBAR_VERSION / AUTH_PLUGIN_VERSION / ALLOW_AUTH_VERSION_EXEMPTION 覆盖）。
+#   - dsh-better-sidebar 必须原生声明 engines.dsh 适配目标版本；
+#   - dsh-web-startup-auth 优先原生声明（peerDependencies["@deepseek-ai/dsh"]）；对尚未声明
+#     适配的 0.4 线组合，映射表显式开启 dsh 官方 allow-version 精确版本豁免（试验性实测）。
 #
 #   输入：DSH_VERSION_REQUESTED（可选，默认 latest）
 #         DSH_DEFAULT_VERSION（可选，用于提示信息）
-#         DOCKERFILE_PATH（可选，默认 scripts/dsh-web-builder/docker/Dockerfile）
-#         SIDEBAR_VERSION / AUTH_PLUGIN_VERSION（可选，覆盖 Dockerfile 中的固定版本）
-#   输出：$GITHUB_OUTPUT 写入 resolved_version=<实际要安装的 dsh 版本>
+#         EXTRA_PLUGINS（可选，仅用于拼接 plugins_label 输出）
+#         SIDEBAR_VERSION / AUTH_PLUGIN_VERSION / ALLOW_AUTH_VERSION_EXEMPTION（可选覆盖）
+#   输出：$GITHUB_OUTPUT 写入 resolved_version / sidebar_version / auth_plugin_version /
+#         allow_auth_version_exemption / plugins_label
 # =============================================================================
 set -euo pipefail
 
@@ -69,40 +70,66 @@ else
   log "使用固定版本 ${DSH_PKG}@${target_dsh}（npm 上存在）"
 fi
 
-# 内置插件版本必须与 Dockerfile 实际安装的版本一致（validate-inputs.sh 同样读取这两个 ARG）
-dockerfile_path="${DOCKERFILE_PATH:-scripts/dsh-web-builder/docker/Dockerfile}"
-read_arg() {
-  [ -f "$2" ] || return 0
-  awk -F= -v k="$1" '$0 ~ "^ARG " k "=" {print $2; exit}' "$2" | tr -d '[:space:]'
-}
-sidebar_version="${SIDEBAR_VERSION:-$(read_arg SIDEBAR_VERSION "${dockerfile_path}")}"
-auth_version="${AUTH_PLUGIN_VERSION:-$(read_arg AUTH_PLUGIN_VERSION "${dockerfile_path}")}"
-[ -n "${sidebar_version}" ] || die "无法确定 ${SIDEBAR_PKG} 固定版本（检查 ${dockerfile_path} 的 SIDEBAR_VERSION 或传 SIDEBAR_VERSION）"
-[ -n "${auth_version}" ] || die "无法确定 ${AUTH_PKG} 固定版本（检查 ${dockerfile_path} 的 AUTH_PLUGIN_VERSION 或传 AUTH_PLUGIN_VERSION）"
+# 内置插件版本与目标 dsh 版本线联动（builtin-plugin-matrix.sh 为唯一映射表；
+# 环境变量 SIDEBAR_VERSION / AUTH_PLUGIN_VERSION / ALLOW_AUTH_VERSION_EXEMPTION 可显式覆盖）。
+# 对 auth 插件：若声明的 peer 范围已包含目标版本则原生安装；若不包含但映射表/调用方
+# 允许 allow-version 豁免（当前仅限 0.4 线的试验性组合），则跳过预检拦截并交由
+# Dockerfile allow-version + --dump-config 预检 + 运行时冒烟测试验证。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./builtin-plugin-matrix.sh
+source "${SCRIPT_DIR}/builtin-plugin-matrix.sh"
+
+select_builtin_plugins "${target_dsh}"
+sidebar_version="${SIDEBAR_VERSION:-${BUILTIN_SIDEBAR_VERSION}}"
+auth_version="${AUTH_PLUGIN_VERSION:-${BUILTIN_AUTH_PLUGIN_VERSION}}"
+allow_auth_exemption="${ALLOW_AUTH_VERSION_EXEMPTION:-${BUILTIN_ALLOW_AUTH_EXEMPTION}}"
+case "${allow_auth_exemption}" in
+  true|false) ;;
+  *) die "ALLOW_AUTH_VERSION_EXEMPTION 只能是 true 或 false，收到：${allow_auth_exemption}" ;;
+esac
 
 sidebar_range="$(npm view "${SIDEBAR_PKG}@${sidebar_version}" engines.dsh 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 [ -n "${sidebar_range}" ] || die "无法查询 ${SIDEBAR_PKG}@${sidebar_version} 的 engines.dsh"
-log "${SIDEBAR_PKG}@${sidebar_version}（固定版本）engines.dsh = ${sidebar_range:-<空>}"
+log "${SIDEBAR_PKG}@${sidebar_version}（选用版本）engines.dsh = ${sidebar_range:-<空>}"
 
 auth_range="$(npm view "${AUTH_PKG}@${auth_version}" peerDependencies --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s);process.stdout.write(String(p["@deepseek-ai/dsh"]||""))}catch{process.stdout.write("")}})' \
   | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 [ -n "${auth_range}" ] || die "无法查询 ${AUTH_PKG}@${auth_version} 的 peerDependencies"
-log "${AUTH_PKG}@${auth_version}（固定版本）peer @deepseek-ai/dsh = ${auth_range:-<空>}"
+log "${AUTH_PKG}@${auth_version}（选用版本）peer @deepseek-ai/dsh = ${auth_range:-<空>}"
 
 failed=0
 if ! satisfies "${target_dsh}" "${sidebar_range}"; then
   printf '[latest-compat] %s@%s 声明适配范围 %s，不包含 dsh %s\n' "${SIDEBAR_PKG}" "${sidebar_version}" "${sidebar_range:-<空>}" "${target_dsh}" >&2
   failed=1
 fi
+
+final_auth_exemption=false
 if ! satisfies "${target_dsh}" "${auth_range}"; then
-  printf '[latest-compat] %s@%s 声明适配范围 %s，不包含 dsh %s\n' "${AUTH_PKG}" "${auth_version}" "${auth_range:-<空>}" "${target_dsh}" >&2
-  failed=1
+  if [ "${allow_auth_exemption}" = "true" ]; then
+    final_auth_exemption=true
+    log "WARNING: ${AUTH_PKG}@${auth_version} 声明范围 ${auth_range} 不包含 dsh ${target_dsh}，已按配置启用官方 allow-version 精确版本豁免（--accept-risk）进行试验性实测，最终结果以构建预检与冒烟测试为准"
+  else
+    printf '[latest-compat] %s@%s 声明适配范围 %s，不包含 dsh %s\n' "${AUTH_PKG}" "${auth_version}" "${auth_range:-<空>}" "${target_dsh}" >&2
+    failed=1
+  fi
 fi
 
 if [ "${failed}" -ne 0 ]; then
-  die "dsh ${target_dsh} 尚未被内置插件声明适配，请等待插件适配，或改选固定版本（默认 ${DSH_DEFAULT_VERSION}）"
+  die "dsh ${target_dsh} 尚未被内置插件声明适配，且未启用豁免，请改选其他固定版本"
 fi
 
-log "dsh ${target_dsh} 已被两个内置插件声明适配"
+plugins_label="${SIDEBAR_PKG}@${sidebar_version},${AUTH_PKG}@${auth_version}"
+if [ -n "${EXTRA_PLUGINS:-}" ]; then
+  plugins_label="${plugins_label},${EXTRA_PLUGINS}"
+fi
+if [ "${final_auth_exemption}" = "true" ]; then
+  log "dsh ${target_dsh} 将通过 sidebar 原生适配 + auth 精确版本豁免组合实测"
+else
+  log "dsh ${target_dsh} 已被两个内置插件原生声明适配"
+fi
 emit "resolved_version" "${target_dsh}"
+emit "sidebar_version" "${sidebar_version}"
+emit "auth_plugin_version" "${auth_version}"
+emit "allow_auth_version_exemption" "${final_auth_exemption}"
+emit "plugins_label" "${plugins_label}"

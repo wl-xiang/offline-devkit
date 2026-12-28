@@ -41,6 +41,9 @@ ARG DSH_VERSION=0.3.0-rc.5
 ARG DSH_LABEL_VERSION=0.3.0-rc.5
 ARG SIDEBAR_VERSION=0.36.0
 ARG AUTH_PLUGIN_VERSION=0.2.2
+# 试验性开关：true 时在安装 AUTH_PLUGIN_VERSION 前调用 dsh 官方 `plugin allow-version`
+# 授予该精确版本对当前 dsh 的豁免（--accept-risk），仅当映射组合需要跨声明范围实测时由 workflow 开启。
+ARG ALLOW_AUTH_VERSION_EXEMPTION=false
 # 额外插件：英文逗号分隔的插件规格。只作为环境变量由 install-plugins.sh 读取，
 # 绝不拼进 RUN 命令，避免规格里的 $、反引号被 shell 展开。
 ARG DSH_EXTRA_PLUGINS=
@@ -165,6 +168,11 @@ RUN set -eux; \
 # 版本精确固定（预发布版本用 ^ / ~ 范围匹配不到）
 RUN set -eux; \
     timeout "${PLUGIN_INSTALL_TIMEOUT:-900}" dsh plugin --profile web add "dsh-better-sidebar@${SIDEBAR_VERSION}"; \
+    if [ "${ALLOW_AUTH_VERSION_EXEMPTION}" = "true" ]; then \
+      DSH_EXACT_VER="$(dsh --version | tr -d '[:space:]')"; \
+      echo "警告：为 dsh-web-startup-auth@${AUTH_PLUGIN_VERSION} 申请 dsh ${DSH_EXACT_VER} 精确版本豁免（--accept-risk，试验性实测）"; \
+      timeout "${PLUGIN_INSTALL_TIMEOUT:-900}" dsh plugin --profile web allow-version "dsh-web-startup-auth@${AUTH_PLUGIN_VERSION}" --dsh-version "${DSH_EXACT_VER}" --accept-risk; \
+    fi; \
     timeout "${PLUGIN_INSTALL_TIMEOUT:-900}" dsh plugin --profile web add "dsh-web-startup-auth@${AUTH_PLUGIN_VERSION}"
 
 # ---- 安装额外插件（若有）----------------------------------------------------
