@@ -9,8 +9,8 @@
 #   INPUT_RELEASE_TYPE       ghcr / artifact
 #   INPUT_PLATFORMS          平台下拉选项值（linux/amd64、linux/arm64，或双平台选项 linux/amd64,linux/arm64）
 #   INPUT_TARGET_CODEC       预装语言运行时组合（与 Build DevContainer 同款选项；
-#                            dsh-web 沿用镜像固定版本：node24=Node.js 26 恒装、
-#                            golang1.26 / golang1.20=Go 1.27.5、python3.13=Python 3.13）
+#                            dsh-web 沿用镜像固定版本：node26=Node.js 26 恒装、
+#                            golang1.27 / golang1.20=Go 1.27.5、python3.13=Python 3.13）
 #   INPUT_PIP_PACKAGES       pip 附加包（$ 分隔；需 python3.13）
 #   INPUT_NPM_PACKAGES       npm 附加全局包（$ 分隔；Node 恒装无前提）
 #   INPUT_GOLANG_MODS        Go modules 预下载（$ 分隔；需 golang）
@@ -84,18 +84,18 @@ case "${release_type}" in
 esac
 
 # ---- target_codec（与 Build DevContainer 同款选项；dsh-web 沿用镜像固定版本）----
-# node24 / none 在 dsh-web 中等价（Node.js 为 dsh 运行必需，恒装）；选项中的
-# 版本号仅表示语言：python3.13=Python 3.13、golang1.26 / golang1.20=Go 1.27.5。
-readonly TARGET_CODEC_DEFAULT="python3.13 + golang1.26 + node24(npm+pnpm+npx)"
+# node26 / none 在 dsh-web 中等价（Node.js 为 dsh 运行必需，恒装）；选项中的
+# 版本号仅表示语言：python3.13=Python 3.13、golang1.27 / golang1.20=Go 1.27.5。
+readonly TARGET_CODEC_DEFAULT="python3.13 + golang1.27 + node26(npm+pnpm+npx)"
 readonly TARGET_CODEC_CHOICES=(
   "python3.13"
-  "python3.13 + node24(npm+pnpm+npx)"
-  "golang1.26"
-  "golang1.26 + node24(npm+pnpm+npx)"
-  "python3.13 + golang1.26"
-  "python3.13 + golang1.26 + node24(npm+pnpm+npx)"
+  "python3.13 + node26(npm+pnpm+npx)"
+  "golang1.27"
+  "golang1.27 + node26(npm+pnpm+npx)"
+  "python3.13 + golang1.27"
+  "python3.13 + golang1.27 + node26(npm+pnpm+npx)"
   "none"
-  "node24"
+  "node26"
   "golang1.20"
   "python3.13 + golang1.20"
 )
@@ -166,7 +166,7 @@ go_mods=()
 golang_mods_raw="$(trim "${INPUT_GOLANG_MODS:-}")"
 if [ -n "${golang_mods_raw}" ]; then
   if [ "${go_enabled}" != "true" ]; then
-    die "golang_mods 需要 target_codec 预装 Golang（golang1.26 / golang1.20 系列）"
+    die "golang_mods 需要 target_codec 预装 Golang（golang1.27 / golang1.20 系列）"
   fi
   IFS='$' read -r -a _mod_parts <<< "${golang_mods_raw}"
   for t in "${_mod_parts[@]}"; do

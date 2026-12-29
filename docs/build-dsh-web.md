@@ -18,7 +18,7 @@
 | `dsh_extra_plugins` | 否 | 文本 | 空 | 英文逗号分隔的额外插件规格，内容即 `dsh plugin --profile web add` 后面的部分，例如 `pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git` |
 | `release_type` | 是 | `ghcr` / `artifact` | `ghcr` | `ghcr` 推送到 GitHub Container Registry；`artifact` 导出离线镜像包作为 Artifact（保留 14 天） |
 | `platforms` | 是 | 下拉 choice：`linux/amd64` / `linux/arm64` / `linux/amd64,linux/arm64` | `linux/amd64` | 目标平台（下拉菜单单选；选 `linux/amd64,linux/arm64` 表示双平台，自动展开为两个并行构建矩阵） |
-| `target_codec` | 是 | 下拉 choice：与 Build DevContainer 同款 10 个选项 | `python3.13 + golang1.26 + node24(npm+pnpm+npx)` | 预装语言运行时组合。dsh-web 沿用镜像固定版本：`python3.13` = Python 3.13、`node24` = Node.js 26（恒装）、`golang1.26` / `golang1.20` = Go 1.27.5；`none` / `node24` = 精简为仅 Node 工具链（基础镜像换 `debian:bookworm-slim`） |
+| `target_codec` | 是 | 下拉 choice：与 Build DevContainer 同款 10 个选项 | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合。dsh-web 沿用镜像固定版本：`python3.13` = Python 3.13、`node26` = Node.js 26（恒装）、`golang1.27` / `golang1.20` = Go 1.27.5；`none` / `node26` = 精简为仅 Node 工具链（基础镜像换 `debian:bookworm-slim`） |
 | `pip_packages` | 否 | 文本，`$` 分隔 | 空 | pip 附加包（如 `numpy$pandas>=2.0`）；需要 `target_codec` 含 python3.13 |
 | `npm_packages` | 否 | 文本，`$` 分隔 | 空 | npm 附加全局包（如 `vite$webpack`）；Node 恒装，无需其他前提 |
 | `golang_mods` | 否 | 文本，`$` 分隔 | 空 | 预下载进 `/go/pkg/mod` 的 Go modules（可带 `@版本`）；需要 `target_codec` 含 golang |

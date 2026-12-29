@@ -91,7 +91,7 @@ docker compose logs -f
 > ⚠️ **注册完成前，任何能访问该地址的人都可以注册为管理员。** 首次启动后请先在本机完成注册，再把地址发给其他用户；注册成功后注册入口自动关闭，再次注册会被拒绝。
 > 可用 `curl http://127.0.0.1:3080/api/auth/status` 确认（`registered: true` 表示已注册）。
 
-登录后的使用步骤：在设置中配置模型 API Key → 在 `/workspace` 中新建项目 → 工具链已开箱可用（Node.js 恒装；Go / Python 是否预装取决于构建时的 `target_codec`，默认组合 `python3.13 + golang1.26 + node24(npm+pnpm+npx)` 全部预装）。
+登录后的使用步骤：在设置中配置模型 API Key → 在 `/workspace` 中新建项目 → 工具链已开箱可用（Node.js 恒装；Go / Python 是否预装取决于构建时的 `target_codec`，默认组合 `python3.13 + golang1.27 + node26(npm+pnpm+npx)` 全部预装）。
 
 ---
 
@@ -116,7 +116,7 @@ docker compose logs -f
 | `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
 | `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
 | `platforms` | choice | 是 | `linux/amd64` | 下拉单选：`linux/amd64`（仅 AMD64）、`linux/arm64`（仅 ARM64）或 `linux/amd64,linux/arm64`（双平台选项，由 `validate-inputs.sh` 按逗号切分展开为两个平台矩阵） |
-| `target_codec` | choice | 是 | `python3.13 + golang1.26 + node24(npm+pnpm+npx)` | 预装语言运行时组合（与 Build DevContainer 同款 10 个选项）。**dsh-web 沿用镜像固定版本**：`python3.13` = Python 3.13、`node24` = Node.js 26（dsh 运行必需，实际恒装）、`golang1.26` / `golang1.20` = Go 1.27.5；`none` / `node24` 均为精简为仅 Node 工具链（不装 Python / Go，基础镜像换为 `debian:bookworm-slim`）。默认值与既有镜像内容一致 |
+| `target_codec` | choice | 是 | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合（与 Build DevContainer 同款 10 个选项）。**dsh-web 沿用镜像固定版本**：`python3.13` = Python 3.13、`node26` = Node.js 26（dsh 运行必需，实际恒装）、`golang1.27` / `golang1.20` = Go 1.27.5；`none` / `node26` 均为精简为仅 Node 工具链（不装 Python / Go，基础镜像换为 `debian:bookworm-slim`）。默认值与既有镜像内容一致 |
 | `pip_packages` | string | 否 | 空 | pip 附加包，`$` 分隔（如 `numpy$pandas>=2.0`；可带 `==`/`>=` 等版本说明符）。需要 `target_codec` 含 python3.13 |
 | `npm_packages` | string | 否 | 空 | npm 附加全局包，`$` 分隔（如 `vite$webpack$webpack-cli`）。Node.js 恒装，无需其他前提 |
 | `golang_mods` | string | 否 | 空 | 预下载进镜像模块缓存的 Go modules，`$` 分隔（如 `github.com/gin-gonic/gin@v1.10.0`），构建期 `go get` + `go mod download` 写入 `/go/pkg/mod`，容器内离线可用。需要 `target_codec` 含 golang |
@@ -232,7 +232,7 @@ docker compose logs -f
 | 构建参数 | 默认值 | 说明 |
 |---|---|---|
 | `BASE_IMAGE` | `python:3.13-slim-bookworm` | 基础镜像（本地访问 Docker Hub 困难时可传镜像站地址；workflow 按 `target_codec` 是否含 python3.13 传 `python:3.13-slim-bookworm` 或 `debian:bookworm-slim`） |
-| `TARGET_CODEC` | `python3.13 + golang1.26 + node24(npm+pnpm+npx)` | 预装语言运行时组合（写入 `build-info.json` 的 `targetCodec` 与镜像标签 `dsh.target-codec`；由 workflow 按 `target_codec` 输入传入） |
+| `TARGET_CODEC` | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合（写入 `build-info.json` 的 `targetCodec` 与镜像标签 `dsh.target-codec`；由 workflow 按 `target_codec` 输入传入） |
 | `ENABLE_GO` | `true` | 是否安装 Go（`target_codec` 不含 golang 时为 `false`，跳过 Go tarball 安装） |
 | `NODE_VERSION` | `26.15.1` | Node 官方二进制包版本（dsh 要求 ≥ 26.13.1 或 ^24.22.3；恒装，dsh 运行必需） |
 | `GO_VERSION` | `1.27.5` | Go 官方二进制包版本 |

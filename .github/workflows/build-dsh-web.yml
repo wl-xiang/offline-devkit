@@ -49,19 +49,19 @@ on:
           - 'linux/arm64'
           - 'linux/amd64,linux/arm64'
       target_codec:
-        description: '预装语言运行时（与 Build DevContainer 同款选项；dsh-web 沿用镜像固定版本：python3.13 = Python 3.13，node24 = Node.js 26（dsh 运行必需，实际恒装），golang1.26 / golang1.20 = Go 1.27.5；none = 精简为仅 Node 工具链，不装 Python / Go）'
+        description: '预装语言运行时（与 Build DevContainer 同款选项；dsh-web 沿用镜像固定版本：python3.13 = Python 3.13，node26 = Node.js 26（dsh 运行必需，实际恒装），golang1.27 / golang1.20 = Go 1.27.5；none = 精简为仅 Node 工具链，不装 Python / Go）'
         type: choice
         required: true
-        default: 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+        default: 'python3.13 + golang1.27 + node26(npm+pnpm+npx)'
         options:
           - 'python3.13'
-          - 'python3.13 + node24(npm+pnpm+npx)'
-          - 'golang1.26'
-          - 'golang1.26 + node24(npm+pnpm+npx)'
-          - 'python3.13 + golang1.26'
-          - 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+          - 'python3.13 + node26(npm+pnpm+npx)'
+          - 'golang1.27'
+          - 'golang1.27 + node26(npm+pnpm+npx)'
+          - 'python3.13 + golang1.27'
+          - 'python3.13 + golang1.27 + node26(npm+pnpm+npx)'
           - 'none'
-          - 'node24'
+          - 'node26'
           - 'golang1.20'
           - 'python3.13 + golang1.20'
       pip_packages:

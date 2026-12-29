@@ -33,7 +33,7 @@ ARG DOCKER_CLI_VERSION=29.10.2
 # ---- 附加运行环境（Build DevContainer 同款参数；全部由 workflow 传入）--------
 # ENABLE_GO=false（target_codec 不含 golang）时跳过 Go 安装；其余包类参数
 # 留空时对应安装层自动跳过，默认与既有镜像内容一致。
-ARG TARGET_CODEC="python3.13 + golang1.26 + node24(npm+pnpm+npx)"
+ARG TARGET_CODEC="python3.13 + golang1.27 + node26(npm+pnpm+npx)"
 ARG ENABLE_GO=true
 ARG PIP_PACKAGES=
 ARG NPM_PACKAGES=

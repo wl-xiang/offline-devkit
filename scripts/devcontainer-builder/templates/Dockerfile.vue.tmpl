@@ -38,7 +38,7 @@ RUN set -eux; \
     rm -rf /tmp/npm-cache
 
 # Vite+ 默认会接管 Node 版本与包管理器管理（可能联网下载 Node）；
-# 容器内 Node 已固定为 24，按官方文档用环境变量关闭托管模式，运行期保持离线。
+# 容器内 Node 已固定为 26，按官方文档用环境变量关闭托管模式，运行期保持离线。
 ENV VP_NODE_MANAGER=no \
     VP_PM_MANAGER=no
 

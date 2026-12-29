@@ -436,7 +436,7 @@ def _base_mapping(p):
         "APP_IMAGE": p.app_image,
         "APP_BUILD_TARGET": p.app_build_target,
         "APP_VOLUME": json.dumps(p.mount_path),
-        # 占位入口按 target_codec 生成：python3.13 → main.py，golang1.26 → main.go
+        # 占位入口按 target_codec 生成：python3.13 → main.py，golang1.27 → main.go
         "PYTHON_ENABLED": "1" if p.python_enabled else "0",
         "GO_ENABLED": "1" if p.go_enabled else "0",
         "IMAGE_LIST": " ".join(p.image_refs),
@@ -514,7 +514,7 @@ def _base_mapping(p):
 def _base_image(p):
     """基础镜像：预装 Python 时用 python:slim-bookworm，纯 Golang 时用
     golang:<版本>-slim-bookworm（python+go 组合在 python 基础上 COPY golang
-    工具链）；none / node24（无 Python/Go）用 debian:slim-bookworm。"""
+    工具链）；none / node26（无 Python/Go）用 debian:slim-bookworm。"""
     if p.python_enabled:
         return f"python:{PYTHON_VERSION}-slim-bookworm"
     if p.go_enabled:
@@ -778,7 +778,7 @@ def _node_stage(p):
 
 
 def _node_block(p):
-    """Node.js 运行时 + 全局工具（enable_node 时）：pnpm 必装（node24 = npm +
+    """Node.js 运行时 + 全局工具（enable_node 时）：pnpm 必装（node26 = npm +
     pnpm + npx），可选追加用户 npm 包。"""
     if not p.enable_node:
         return ""
@@ -786,7 +786,7 @@ def _node_block(p):
     pkgs = ["pnpm", *p.npm_package_list]
     text += (
         "\n# 预装前端工具（构建期联网安装到全局，离线容器内可直接使用；"
-        "node24 = npm + pnpm + npx）\n"
+        "node26 = npm + pnpm + npx）\n"
         f"RUN npm install -g --no-audit --no-fund --registry {p.npm_registry_url} "
         f"{' '.join(pkgs)} \\\n"
         "    && npm cache clean --force \\\n"
@@ -979,7 +979,7 @@ def render_dockerfile(p, local_wheels=True):
         "INSTALL_BLOCK": _install_block(p, local_wheels, req_path),
         "DEV_PIP_BLOCK": _dev_pip_block(p, local_wheels),
         "ORACLE_BLOCK": _oracle_block(p),
-        # prod 镜像：仅 target_codec 显式含 node24 时安装 Node（保持既有行为）
+        # prod 镜像：仅 target_codec 显式含 node26 时安装 Node（保持既有行为）
         "NODE_BLOCK": _node_block(p) if p.node_in_prod else "",
         # dev 镜像：Vue 预设自动带出的 Node 只装在 dev 阶段
         "DEV_NODE_BLOCK": _node_block(p) if p.node_dev_only else "",
@@ -1483,7 +1483,7 @@ def render_docker_run_sh(p):
 
     - 预装 Python → python main.py（python3.13 + golang 组合同为 python 优先）；
     - 纯 Golang → go run main.go；
-    - none / node24（无 Python/Go 入口）→ 保持容器常驻（tail -f /dev/null）；
+    - none / node26（无 Python/Go 入口）→ 保持容器常驻（tail -f /dev/null）；
     - nginx_binary 模式：默认启动时先拉起容器内 nginx（APT 安装，反代/静态托管）。
     带参数调用时透传执行（`docker compose run --rm app <命令>` 仍可用）。
     SRC Bundle 随包分发，install.sh 安装到项目根，compose 只读挂载覆盖镜像内
