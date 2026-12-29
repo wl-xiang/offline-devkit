@@ -20,7 +20,7 @@
 | [Build DevContainer](.github/workflows/build-devcontainer.yml) | 构建离线开发环境 / 运行镜像（Python / Go / Node、nginx、数据库、Playwright、Oracle、Vue / React 预设等） | `<image_prefix>_devcontainer_<架构>_<时间戳>.zip` | [docs/offline-devcontainer.md](docs/offline-devcontainer.md) |
 | [Build DSH Web Image](.github/workflows/build-dsh-web.yml) | 构建 DeepSeek Harness（dsh）Web Docker 镜像，支持公网暴露 + 强制登录鉴权 | GHCR 镜像，或离线镜像包 Artifact | [docs/build-dsh-web.md](docs/build-dsh-web.md) |
 | [Generate Software Installer](.github/workflows/generate_software_installer.yml) | 为 Zed / WindTerm 生成 Linux 安装器套件（安装脚本、桌面菜单、图标、MIME） | `<app>-installer-<platform>-<semver>` | [docs/generate-software-installer.md](docs/generate-software-installer.md) |
-| [IDE Remote Server Download](.github/workflows/ide_remote_server_download.yml) | 离线下载 Zed / VS Code 远程开发 Server，并整理为客户端可识别的文件名 / 目录结构 | `zed-remote-server-*` / `vscode-remote-server-*` | [docs/ide-remote-server-download.md](docs/ide-remote-server-download.md) |
+| [IDE Remote Server Download](.github/workflows/ide_remote_server_download.yml) | 离线下载 Zed / VS Code / Winc / OpenIDEA 远程开发 Server，并整理为客户端可识别的文件名 / 目录结构 | `zed-remote-server-*` / `vscode-remote-server-*` / `winc-remote-server-*` / `openidea-remote-server-*` | [docs/ide-remote-server-download.md](docs/ide-remote-server-download.md) |
 | [Clean Workflow Run History](.github/workflows/cleanup-run-history.yml) | 按保留条数或保留天数清理 Actions 运行记录（支持预演） | 无 | [docs/cleanup-run-history.md](docs/cleanup-run-history.md) |
 
 > 除 `Build DSH Web Image` 支持推送 `w*` 标签触发外，其余工作流均为手动触发（`Build DSH Web Image` 原有的每周上游版本检查定时任务已取消）。

@@ -4,20 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       ide:
-        description: '目标 IDE：zed | vscode'
+        description: '目标 IDE：zed | vscode | winc | openidea'
         type: choice
         required: true
         default: 'zed'
         options:
           - 'zed'
           - 'vscode'
+          - 'winc'
+          - 'openidea'
       version:
-        description: '版本号，留空则自动使用最新 GA/stable。[ide=zed] Zed GA 版本号（GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）；[ide=vscode] VS Code stable 版本号（官方 stable 更新源中的 GA 版本，如 1.106.3）。'
+        description: '版本号，留空则自动使用最新 GA/stable。[ide=zed] Zed GA 版本号（GitHub Release 页面的 GA 版本，可带或不带 v 前缀，如 1.30.2 / v1.30.2）；[ide=vscode] VS Code stable 版本号（官方 stable 更新源中的 GA 版本，如 1.106.3）；[ide=winc] Winc GA 版本号（如 0.4.0 / v0.4.0）；[ide=openidea] OpenIDEA GA 版本号（如 0.1.64 / v0.1.64）。'
         type: string
         required: false
         default: ''
       platform:
-        description: '远程服务器二进制目标架构（vscode 内部自动映射：aarch64→arm64，x86_64→x64）'
+        description: '远程服务器二进制目标架构（vscode：aarch64→arm64、x86_64→x64；winc：Linux-x86_64 / Linux-aarch64；openidea：linux-x86_64 / linux-aarch64）'
         type: choice
         required: true
         default: 'aarch64'
@@ -802,6 +804,787 @@ jobs:
               echo "- **拷贝必须完整**：CLI 判断已安装只看目录是否存在，如果拷了一半（缺 \`node\` 或 \`bin/code-server\`），会被当成已安装但启动失败。用 \`rsync -av\` 而不是 \`scp -r\` 中断续传更安全。"
               echo "- **glibc 太旧**：若远程主机 glibc < 2.28（如 CentOS 7），本 artifact 无法运行，需改用 legacy 版 server（\`server-linux-legacy-<arch>\`）并放置于旧版布局 \`~/.vscode-server/bin/<commit>/\`。"
               echo "- **本布局适用范围**：新版 Remote-SSH（扩展 0.107+，CLI 引导方式）的 VS Code。若你在设置里关闭了 \`remote.SSH.useExecServer\`，客户端会走旧版布局 \`~/.vscode-server/bin/$COMMIT/\`，本 artifact 需要重新摆放。"
+              echo ""
+              echo "**✅ 状态：成功。**"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  winc-remote-server-download:
+    name: Download & prepare winc-server (${{ inputs.platform }})
+    if: inputs.ide == 'winc'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          IDE_INPUT: ${{ inputs.ide }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Winc remote server download summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| ide | \`$IDE_INPUT\` |"
+            echo "| version | \`$VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          API_BASE='https://api.github.com/repos/DEEIX-AI/Winc'
+          RELEASE_JSON="$RUNNER_TEMP/winc_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          api_json() {
+            local code
+            code="$(curl -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_BASE/$1")" || code='000'
+            printf '%s' "$code"
+          }
+
+          auto='false'
+          if [ -z "${VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'version 为空，自动获取最新 GA release ...'
+            code="$(api_json 'releases/latest')"
+            case "$code" in
+              200) ;;
+              404) fail 'DEEIX-AI/Winc 不存在任何 GA release（releases/latest 返回 404）。' ;;
+              *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
+            esac
+          else
+            version="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
+            version="${version#v}"
+            version="${version#V}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 version：\`$VERSION_INPUT\`。Winc 仅支持 GitHub Release 页面中的 GA 版本号（如 \`0.4.0\` 或 \`v0.4.0\`），不支持 nightly/prerelease。"
+            fi
+            tag="v$version"
+            echo "查询 release $tag ..."
+            code="$(api_json "releases/tags/$tag")"
+            case "$code" in
+              200) ;;
+              404) fail "Release \`$tag\` 不存在。请到 https://github.com/DEEIX-AI/Winc/releases 检查版本号（仅支持 GA 版本）。" ;;
+              *)   fail "查询 release \`$tag\` 失败（HTTP $code）。" ;;
+            esac
+          fi
+
+          jq -e '.draft == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 draft，不支持。仅支持 GA 版本。'
+          jq -e '.prerelease == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 prerelease（如 nightly），不是 GA 版本，不支持。'
+
+          tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+          semver="${tag#v}"
+          if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            fail "release tag \`$tag\` 不符合 v<semver> 格式，无法解析语义化版本。"
+          fi
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- Release tag：\`$tag\`"
+            echo "- 自动选择最新 GA 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Locate target asset
+        id: asset
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_JSON="$RUNNER_TEMP/winc_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          case "$PLATFORM" in
+            aarch64) winc_system='Linux-aarch64' ;;
+            x86_64)  winc_system='Linux-x86_64' ;;
+            *)       fail "不支持的平台：\`$PLATFORM\`。" ;;
+          esac
+
+          asset_name="winc-server-$SEMVER-$winc_system"
+          url="$(jq -r --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+
+          if [ -z "$url" ]; then
+            available="$(jq -r '.assets[] | select(.name | startswith("winc-server-")) | .name' "$RELEASE_JSON" | sed 's/^/  - /')"
+            fail "目标 asset \`$asset_name\` 不在该 release 的 assets 中。
+          该 release 可用的 winc-server assets：
+          $available"
+          fi
+
+          size="$(jq -r --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].size' "$RELEASE_JSON")"
+          sums_url="$(jq -r \
+            '[.assets[] | select(.name == "SHA256SUMS")][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+
+          echo "找到目标 asset：$asset_name（$size 字节）"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          echo "winc_system=$winc_system" >> "$GITHUB_OUTPUT"
+          echo "sums_url=$sums_url" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify
+        id: download
+        env:
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          EXPECTED_SIZE: ${{ steps.asset.outputs.size }}
+          SUMS_URL: ${{ steps.asset.outputs.sums_url }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          mkdir -p work
+          echo "下载 $ASSET_URL"
+          # 不带 Authorization：browser_download_url 会 302 到带签名的
+          # objects.githubusercontent.com，附带认证头反而可能破坏签名校验
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME" "$ASSET_URL"; then
+            fail "下载 asset \`$ASSET_NAME\` 失败（curl 退出码 $?）。"
+          fi
+
+          actual_size="$(wc -c < "work/$ASSET_NAME" | tr -d '[:space:]')"
+          if [ "$actual_size" -ne "$EXPECTED_SIZE" ]; then
+            fail "下载文件大小不匹配：期望 $EXPECTED_SIZE 字节，实际 $actual_size 字节。"
+          fi
+
+          chmod +x "work/$ASSET_NAME"
+          file "work/$ASSET_NAME" || true
+
+          actual_sha256="$(sha256sum "work/$ASSET_NAME" | awk '{print $1}')"
+          if [ -n "$SUMS_URL" ]; then
+            if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+                 -o work/SHA256SUMS "$SUMS_URL"; then
+              fail "下载 SHA256SUMS 失败。"
+            fi
+            expected_sha256="$(awk -v name="$ASSET_NAME" '$2 == name {print $1}' work/SHA256SUMS | head -n 1)"
+            if [ -n "$expected_sha256" ] && [ "$expected_sha256" != "$actual_sha256" ]; then
+              fail "SHA-256 校验失败：SHA256SUMS 中为 \`$expected_sha256\`，实际为 \`$actual_sha256\`。"
+            fi
+          else
+            echo "提示：该 release 未提供 SHA256SUMS，跳过与官方校验和比对。"
+          fi
+
+          digest="${actual_sha256:0:16}"
+          if ! [[ "$digest" =~ ^[0-9a-f]{16}$ ]]; then
+            fail "计算出的目录摘要不合法：\`$digest\`。"
+          fi
+
+          echo "SHA-256：$actual_sha256"
+          echo "远端目录摘要（SHA-256 前 16 位）：$digest"
+          echo "sha256=$actual_sha256" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble dist
+        id: assemble
+        env:
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          DIGEST: ${{ steps.download.outputs.digest }}
+          EXPECTED_SIZE: ${{ steps.asset.outputs.size }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          if ! [[ "$DIGEST" =~ ^[0-9a-f]{16}$ ]]; then
+            fail "目录摘要不合法：\`$DIGEST\`。"
+          fi
+
+          # 对齐远端 ~/.winc-server/ 的目录结构：
+          #   winc-server/<sha256前16位>/winc-server
+          mkdir -p "dist/winc-server/$DIGEST"
+          install -m 700 "work/$ASSET_NAME" "dist/winc-server/$DIGEST/winc-server"
+
+          target="dist/winc-server/$DIGEST/winc-server"
+          [ -x "$target" ] || fail "组装后的 \`$target\` 不具备可执行权限。"
+          assembled_size="$(wc -c < "$target" | tr -d '[:space:]')"
+          if [ "$assembled_size" -ne "$EXPECTED_SIZE" ]; then
+            fail "组装后的文件大小不匹配：期望 $EXPECTED_SIZE 字节，实际 $assembled_size 字节。"
+          fi
+
+          echo "最终结构："
+          find dist -maxdepth 4 -ls | sed 's/^/  /'
+          echo "relative_path=winc-server/$DIGEST/winc-server" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winc-remote-server-${{ inputs.platform }}-${{ steps.release.outputs.semver }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          PLATFORM: ${{ inputs.platform }}
+          WINC_SYSTEM: ${{ steps.asset.outputs.winc_system }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          DOWNLOAD_URL: ${{ steps.asset.outputs.url }}
+          ASSET_SIZE: ${{ steps.asset.outputs.size }}
+          SHA256: ${{ steps.download.outputs.sha256 }}
+          DIGEST: ${{ steps.download.outputs.digest }}
+          RELATIVE_PATH: ${{ steps.assemble.outputs.relative_path }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 GA release）' ;;
+            false) auto_desc='否（使用输入的 version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          if [ -n "$SEMVER" ]; then
+            artifact_name="winc-remote-server-$PLATFORM-$SEMVER"
+          else
+            artifact_name=''
+          fi
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 GA 版本" "$auto_desc"
+            row "实际解析到的 release tag" "$TAG"
+            row "远程主机系统-架构" "$WINC_SYSTEM"
+            row "目标 asset 名称" "$ASSET_NAME"
+            row "下载 URL" "$DOWNLOAD_URL"
+            row "asset 字节数" "$ASSET_SIZE"
+            row "SHA-256" "$SHA256"
+            row "远端目录名（SHA-256 前 16 位）" "$DIGEST"
+            row "最终相对路径" "$RELATIVE_PATH"
+            row "产物名称" "$artifact_name"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "### 📖 部署教程（保姆级）"
+              echo ""
+              echo "Winc 在远程主机上按「内容摘要」分目录保存远程服务程序，实际路径为："
+              echo ""
+              echo '```text'
+              echo "~/.winc-server/$DIGEST/winc-server"
+              echo '```'
+              echo ""
+              echo "关键规则："
+              echo ""
+              echo "- 目录名 \`$DIGEST\` 必须等于 \`$ASSET_NAME\` 的 SHA-256 前 16 位（小写），本产物已按该规则命名；"
+              echo "- 二进制文件名必须去掉版本号和平台，固定叫 \`winc-server\`（不是 release 原始的 \`$ASSET_NAME\`）；"
+              echo "- 文件必须具备可执行权限（\`chmod 700\`），且字节数必须等于 \`$ASSET_SIZE\`；"
+              echo "- Winc 客户端只校验「文件存在且可执行 + 字节数等于内置清单大小」，离线预置必须使用与客户端版本匹配的二进制；更新 Winc 后摘要与大小都会变化，需要重新下载部署；"
+              echo "- 每次连接时 Winc 会清理其他纯十六进制命名的旧摘要目录；根目录默认 \`~/.winc-server\`（\`$HOME\` 不可写时回退到 \`/tmp/.winc-server-<uid>\`），若配置了 \`remote.serverDir\` 或 \`remote.hosts.<host>.serverDir\` 则替换为对应根目录。"
+              echo ""
+              echo "#### 第 1 步：下载并解压 artifact"
+              echo ""
+              echo "在本页面 Artifacts 区域下载 \`$artifact_name\`（zip），解压后得到 \`winc-server/\` 目录："
+              echo ""
+              echo '```text'
+              echo "winc-server/"
+              echo "└── $DIGEST/"
+              echo "    └── winc-server        # 文件名必须是 winc-server"
+              echo '```'
+              echo ""
+              echo "#### 第 2 步：上传到远程主机"
+              echo ""
+              echo '```bash'
+              echo "ssh <user>@<host> 'mkdir -p ~/.winc-server'"
+              echo "rsync -av winc-server/ <user>@<host>:~/.winc-server/"
+              echo "ssh <user>@<host> 'chmod 700 ~/.winc-server/$DIGEST/winc-server'"
+              echo '```'
+              echo ""
+              echo "#### 第 3 步：在远程主机上验证"
+              echo ""
+              echo '```bash'
+              echo "test -x ~/.winc-server/$DIGEST/winc-server && echo executable"
+              echo "wc -c ~/.winc-server/$DIGEST/winc-server   # 应为 $ASSET_SIZE"
+              echo '```'
+              echo ""
+              echo "**✅ 状态：成功。**"
+            else
+              echo "**❌ 状态：失败。** 具体原因见上方“失败原因”一节。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  openidea-remote-server-download:
+    name: Download & prepare openidea-server (${{ inputs.platform }})
+    if: inputs.ide == 'openidea'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary header
+        env:
+          IDE_INPUT: ${{ inputs.ide }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## OpenIDEA remote server download summary"
+            echo ""
+            echo "### 输入参数"
+            echo ""
+            echo "| 参数 | 值 |"
+            echo "| --- | --- |"
+            echo "| ide | \`$IDE_INPUT\` |"
+            echo "| version | \`$VERSION_INPUT\` |"
+            echo "| platform | \`$PLATFORM\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          API_BASE='https://api.github.com/repos/l0ng-ai/openidea'
+          RELEASE_JSON="$RUNNER_TEMP/openidea_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          api_json() {
+            local code
+            code="$(curl -sS --max-time 60 -o "$RELEASE_JSON" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$API_BASE/$1")" || code='000'
+            printf '%s' "$code"
+          }
+
+          auto='false'
+          if [ -z "${VERSION_INPUT//[[:space:]]/}" ]; then
+            auto='true'
+            echo 'version 为空，自动获取最新 GA release ...'
+            code="$(api_json 'releases/latest')"
+            case "$code" in
+              200) ;;
+              404) fail 'l0ng-ai/openidea 不存在任何 GA release（releases/latest 返回 404）。' ;;
+              *)   fail "获取最新 GA release 失败（HTTP $code）。" ;;
+            esac
+          else
+            version="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
+            version="${version#v}"
+            version="${version#V}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              fail "无效的 version：\`$VERSION_INPUT\`。OpenIDEA 仅支持 GitHub Release 页面中的 GA 版本号（如 \`0.1.64\` 或 \`v0.1.64\`），不支持 nightly/prerelease。"
+            fi
+            tag="v$version"
+            echo "查询 release $tag ..."
+            code="$(api_json "releases/tags/$tag")"
+            case "$code" in
+              200) ;;
+              404) fail "Release \`$tag\` 不存在。请到 https://github.com/l0ng-ai/openidea/releases 检查版本号（仅支持 GA 版本）。" ;;
+              *)   fail "查询 release \`$tag\` 失败（HTTP $code）。" ;;
+            esac
+          fi
+
+          jq -e '.draft == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 draft，不支持。仅支持 GA 版本。'
+          jq -e '.prerelease == false' "$RELEASE_JSON" >/dev/null \
+            || fail '目标 release 是 prerelease（如 nightly），不是 GA 版本，不支持。'
+
+          tag="$(jq -r '.tag_name' "$RELEASE_JSON")"
+          semver="${tag#v}"
+          if ! [[ "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            fail "release tag \`$tag\` 不符合 v<semver> 格式，无法解析语义化版本。"
+          fi
+
+          {
+            echo ""
+            echo "### Release 解析"
+            echo ""
+            echo "- Release tag：\`$tag\`"
+            echo "- 自动选择最新 GA 版本：$([ "$auto" = 'true' ] && echo '是' || echo '否')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+          echo "auto=$auto" >> "$GITHUB_OUTPUT"
+
+      - name: Locate target asset
+        id: asset
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_JSON="$RUNNER_TEMP/openidea_release.json"
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          case "$PLATFORM" in
+            aarch64) openidea_arch='linux-aarch64' ;;
+            x86_64)  openidea_arch='linux-x86_64' ;;
+            *)       fail "不支持的平台：\`$PLATFORM\`。" ;;
+          esac
+
+          asset_name="openidea-server-$openidea_arch.gz"
+          url="$(jq -r --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+
+          if [ -z "$url" ]; then
+            available="$(jq -r '.assets[] | select(.name | startswith("openidea-server-")) | .name' "$RELEASE_JSON" | sed 's/^/  - /')"
+            fail "目标 asset \`$asset_name\` 不在该 release 的 assets 中。
+          该 release 可用的 openidea-server assets：
+          $available"
+          fi
+
+          sha_name="$asset_name.sha256"
+          checksum_url="$(jq -r --arg name "$sha_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty' \
+            "$RELEASE_JSON")"
+          if [ -z "$checksum_url" ]; then
+            fail "目标 asset \`$asset_name\` 缺少配套的 \`$sha_name\` 校验文件，无法校验下载内容。"
+          fi
+
+          echo "找到目标 asset：$asset_name"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "checksum_url=$checksum_url" >> "$GITHUB_OUTPUT"
+          echo "openidea_arch=$openidea_arch" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify
+        id: download
+        env:
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          CHECKSUM_URL: ${{ steps.asset.outputs.checksum_url }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          mkdir -p work
+          echo "下载 $ASSET_URL"
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME" "$ASSET_URL"; then
+            fail "下载 asset \`$ASSET_NAME\` 失败（curl 退出码 $?）。"
+          fi
+
+          if ! curl -fSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+               -o "work/$ASSET_NAME.sha256" "$CHECKSUM_URL"; then
+            fail "下载校验文件 \`$ASSET_NAME.sha256\` 失败。"
+          fi
+
+          expected_sha256="$(awk 'NR == 1 {print $1}' "work/$ASSET_NAME.sha256" | tr -d '[:space:]')"
+          actual_sha256="$(sha256sum "work/$ASSET_NAME" | awk '{print $1}')"
+          if ! [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            fail "校验文件格式不合法：期望 64 位 SHA-256，实际为 \`$expected_sha256\`。"
+          fi
+          if [ "$expected_sha256" != "$actual_sha256" ]; then
+            fail "SHA-256 校验失败：期望 \`$expected_sha256\`，实际 \`$actual_sha256\`。"
+          fi
+
+          if ! gunzip -c "work/$ASSET_NAME" > work/openidea-server; then
+            fail "解压 \`$ASSET_NAME\` 失败（不是有效的 gzip 文件或文件损坏）。"
+          fi
+          if [ ! -s work/openidea-server ]; then
+            fail "解压后的 \`openidea-server\` 为空。"
+          fi
+          chmod +x work/openidea-server
+          ls -l work/openidea-server
+          file work/openidea-server || true
+
+          echo "SHA-256 校验通过：$actual_sha256"
+          echo "sha256=$actual_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Compute BLAKE3 build id
+        id: build
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          if ! python3 -m venv "$RUNNER_TEMP/b3venv"; then
+            fail '创建 Python 虚拟环境失败，无法安装 blake3 计算构建标识。'
+          fi
+          if ! "$RUNNER_TEMP/b3venv/bin/pip" install --quiet --disable-pip-version-check blake3; then
+            fail '安装 blake3 Python 包失败。'
+          fi
+
+          build="$("$RUNNER_TEMP/b3venv/bin/python" - "$PWD/work/openidea-server" <<'PY'
+          import sys
+          import blake3
+          h = blake3.blake3()
+          with open(sys.argv[1], "rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          print(h.hexdigest()[:16])
+          PY
+          )"
+          if ! [[ "$build" =~ ^[0-9a-f]{16}$ ]]; then
+            fail "计算出的 BLAKE3 build 标识不合法：\`$build\`。"
+          fi
+          echo "BLAKE3 build 标识（前 16 位）：$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble dist
+        id: assemble
+        env:
+          VERSION: ${{ steps.release.outputs.semver }}
+          BUILD: ${{ steps.build.outputs.build }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            {
+              echo ""
+              echo "## ❌ 失败原因"
+              echo ""
+              echo "$1"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$1"
+            exit 1
+          }
+
+          if ! [[ "$BUILD" =~ ^[0-9a-f]{16}$ ]]; then
+            fail "BLAKE3 build 标识不合法：\`$BUILD\`。"
+          fi
+
+          # 对齐远端 ~/.openidea/server/ 的目录结构：
+          #   openidea-server/<version>/<blake3前16位>/openidea-server
+          mkdir -p "dist/openidea-server/$VERSION/$BUILD"
+          install -m 755 work/openidea-server "dist/openidea-server/$VERSION/$BUILD/openidea-server"
+
+          target="dist/openidea-server/$VERSION/$BUILD/openidea-server"
+          [ -x "$target" ] || fail "组装后的 \`$target\` 不具备可执行权限。"
+
+          echo "最终结构："
+          find dist -maxdepth 5 -ls | sed 's/^/  /'
+          echo "relative_path=openidea-server/$VERSION/$BUILD/openidea-server" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openidea-remote-server-${{ inputs.platform }}-${{ steps.release.outputs.semver }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Finalize summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          AUTO: ${{ steps.release.outputs.auto }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SEMVER: ${{ steps.release.outputs.semver }}
+          PLATFORM: ${{ inputs.platform }}
+          OPENIDEA_ARCH: ${{ steps.asset.outputs.openidea_arch }}
+          ASSET_NAME: ${{ steps.asset.outputs.asset_name }}
+          DOWNLOAD_URL: ${{ steps.asset.outputs.url }}
+          CHECKSUM_URL: ${{ steps.asset.outputs.checksum_url }}
+          SHA256: ${{ steps.download.outputs.sha256 }}
+          BUILD: ${{ steps.build.outputs.build }}
+          RELATIVE_PATH: ${{ steps.assemble.outputs.relative_path }}
+        run: |
+          set -euo pipefail
+
+          row() {
+            if [ -n "${2:-}" ]; then
+              echo "| $1 | \`$2\` |"
+            else
+              echo "| $1 | （未解析到） |"
+            fi
+          }
+
+          case "$AUTO" in
+            true)  auto_desc='是（自动选择最新 GA release）' ;;
+            false) auto_desc='否（使用输入的 version）' ;;
+            *)     auto_desc='' ;;
+          esac
+          if [ -n "$SEMVER" ]; then
+            artifact_name="openidea-remote-server-$PLATFORM-$SEMVER"
+          else
+            artifact_name=''
+          fi
+
+          {
+            echo ""
+            echo "### 结果明细"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            row "是否自动选择最新 GA 版本" "$auto_desc"
+            row "实际解析到的 release tag" "$TAG"
+            row "远程主机平台" "$OPENIDEA_ARCH"
+            row "目标 asset 名称" "$ASSET_NAME"
+            row "下载 URL" "$DOWNLOAD_URL"
+            row "校验文件 URL" "$CHECKSUM_URL"
+            row "压缩包 SHA-256" "$SHA256"
+            row "BLAKE3 build（解压后二进制前 16 位）" "$BUILD"
+            row "最终相对路径" "$RELATIVE_PATH"
+            row "产物名称" "$artifact_name"
+            echo ""
+            if [ "$JOB_STATUS" = 'success' ]; then
+              echo "### 📖 部署教程（保姆级）"
+              echo ""
+              echo "OpenIDEA 的远程服务程序在远端主机上的固定路径为："
+              echo ""
+              echo '```text'
+              echo "~/.openidea/server/$SEMVER/$BUILD/openidea-server"
+              echo '```'
+              echo ""
+              echo "关键规则："
+              echo ""
+              echo "- \`<version>\` 是桌面端版本号（不带 \`v\`，本次为 \`$SEMVER\`），必须与本地 OpenIDEA 客户端版本一致；"
+              echo "- \`<build>\` 是对**解压后的** \`openidea-server\` 二进制做 BLAKE3，取十六进制前 16 位（小写），本次为 \`$BUILD\`；SHA-256 只用于校验 release 下载的压缩包，与目录名无关；"
+              echo "- 二进制文件名固定为 \`openidea-server\`（不是 release 原始名 \`$ASSET_NAME\`），权限 \`755\`；"
+              echo "- 桌面端连接时执行 \`ls -d ~/.openidea/server/<version>/*/openidea-server\` 判断是否已安装；本机有同版本二进制时会按其 BLAKE3 前 16 位命中 build 并跳过上传，否则会重新上传并清理同 version 下的其他 build 目录；"
+              echo "- 若桌面端完全离线且本机没有 server 二进制，也会回退使用主机上 \`~/.openidea/server/$SEMVER/\` 下已存在的第一个 build；但推荐仍按真实 BLAKE3 命名，避免本机存在二进制时因 build 不匹配而重新上传。"
+              echo ""
+              echo "#### 第 1 步：下载并解压 artifact"
+              echo ""
+              echo "在本页面 Artifacts 区域下载 \`$artifact_name\`（zip），解压后得到 \`openidea-server/\` 目录："
+              echo ""
+              echo '```text'
+              echo "openidea-server/"
+              echo "└── $SEMVER/"
+              echo "    └── $BUILD/"
+              echo "        └── openidea-server    # 权限必须为 755"
+              echo '```'
+              echo ""
+              echo "#### 第 2 步：上传到远程主机"
+              echo ""
+              echo "把解压出的 \`openidea-server/\` 目录下的**内容**（即 \`$SEMVER/\`）放到远程主机 \`~/.openidea/server/\` 下："
+              echo ""
+              echo '```bash'
+              echo "ssh <user>@<host> 'mkdir -p ~/.openidea/server'"
+              echo "rsync -av openidea-server/ <user>@<host>:~/.openidea/server/"
+              echo "ssh <user>@<host> 'chmod 755 ~/.openidea/server/$SEMVER/$BUILD/openidea-server'"
+              echo '```'
+              echo ""
+              echo "上传后的远程主机目录应长这样："
+              echo ""
+              echo '```text'
+              echo "~/.openidea/server/"
+              echo "└── $SEMVER/"
+              echo "    └── $BUILD/"
+              echo "        └── openidea-server"
+              echo '```'
+              echo ""
+              echo "#### 第 3 步：在远程主机上验证"
+              echo ""
+              echo '```bash'
+              echo "test -x ~/.openidea/server/$SEMVER/$BUILD/openidea-server && echo executable"
+              echo "~/.openidea/server/$SEMVER/$BUILD/openidea-server --version"
+              echo '```'
+              echo ""
+              echo "#### 第 4 步：连接"
+              echo ""
+              echo "用本地 OpenIDEA 连接该远程主机即可；若版本和 build 均匹配，桌面端会跳过上传并直接启动远端 server。"
               echo ""
               echo "**✅ 状态：成功。**"
             else

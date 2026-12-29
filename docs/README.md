@@ -11,7 +11,7 @@
 | Build DevContainer | [offline-devcontainer.md](offline-devcontainer.md) | 离线 Python 开发环境镜像构建与内网使用手册 |
 | Build DSH Web Image | [build-dsh-web.md](build-dsh-web.md) | DSH Web Docker 镜像构建、产物与部署入口 |
 | Generate Software Installer | [generate-software-installer.md](generate-software-installer.md) | Zed / WindTerm Linux 安装器套件生成 |
-| IDE Remote Server Download | [ide-remote-server-download.md](ide-remote-server-download.md) | Zed / VS Code 远程开发 Server 离线下载与部署 |
+| IDE Remote Server Download | [ide-remote-server-download.md](ide-remote-server-download.md) | Zed / VS Code / Winc / OpenIDEA 远程开发 Server 离线下载与部署 |
 | Clean Workflow Run History | [cleanup-run-history.md](cleanup-run-history.md) | 按条数或天数清理 Actions 运行记录 |
 
 ## 构建工具内部说明
