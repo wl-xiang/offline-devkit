@@ -75,7 +75,7 @@ make up (docker-run.sh 预置入口)
 | 参数 | 类型 | 取值 / 格式 | 默认值 | 说明 |
 |------|------|------------|--------|------|
 | `platform` | choice | `linux-amd64` / `linux-arm64` | `linux-amd64` | 目标平台（需与内网机器 CPU 架构一致） |
-| `target_codec` | choice | `python3.13` / `python3.13 + node24(npm+pnpm+npx)` / `golang1.26` / `golang1.26 + node24(npm+pnpm+npx)` / `python3.13 + golang1.26` / `python3.13 + golang1.26 + node24(npm+pnpm+npx)` / `none` / `node` / `golang1.20` / `python3.13 + golang1.20` | `python3.13` | 预装语言环境：Python 固定 3.13、Node 固定 24，`node24` = npm + 全局 pnpm + npx；Go 由选项决定版本（golang1.26 系列用 1.26、golang1.20 系列用 1.20）。`none` = 不预装语言运行时（debian slim），`node` = 仅 Node.js 24；纯 golang 变体无 Python/pip（基础镜像 `golang:<版本>-slim-bookworm`），python+go 组合在 `python:3.13-slim-bookworm` 基础上复制 Go 工具链 |
+| `target_codec` | choice | `python3.13` / `python3.13 + node24(npm+pnpm+npx)` / `golang1.26` / `golang1.26 + node24(npm+pnpm+npx)` / `python3.13 + golang1.26` / `python3.13 + golang1.26 + node24(npm+pnpm+npx)` / `none` / `node24` / `golang1.20` / `python3.13 + golang1.20` | `python3.13` | 预装语言环境：Python 固定 3.13、Node 固定 24，`node24` = npm + 全局 pnpm + npx；Go 由选项决定版本（golang1.26 系列用 1.26、golang1.20 系列用 1.20）。`none` = 不预装语言运行时（debian slim），`node24` = 仅 Node.js 24；纯 golang 变体无 Python/pip（基础镜像 `golang:<版本>-slim-bookworm`），python+go 组合在 `python:3.13-slim-bookworm` 基础上复制 Go 工具链 |
 | `source_layout` | choice | `single` / `api_web` | `single` | 源码布局：`single` = 单体服务，应用源码只在 `app/`（compose 默认挂载 `./app/` → `/app`）；`api_web` = 前后端分离，后端在 `api/`（挂载 `/app`），前端在 `web/`（构建产物输出到 `web/dist/`，nginx_mode 启用时由 nginx 托管）。`api_web` 时 install.sh 额外创建 `web/` 并放置占位 `index.html`（预装 Node 时含 `package.json`）。`enable_fe_framework=vue/react` 时本参数联动为前后端分离（前端代码固定放 `web/`） |
 | `pip_packages` | string | 用 `$` 分隔，如 `numpy$pandas$requests` | 空 | 附加 pip 包（空 = 无附加依赖；需要 target_codec 预装 Python） |
 | `golang_mods` | string | 用 `$` 分隔，如 `github.com/gin-gonic/gin@v1.10.0$golang.org/x/text@latest` | 空 | 构建期预下载 Go 模块：在临时模块中执行 `go get` + `go mod download`，模块缓存写入镜像 `/go/pkg/mod`（GOMODCACHE），容器内 `go build` / `go run` 可直接离线命中（需要 target_codec 预装 Golang） |
@@ -84,7 +84,7 @@ make up (docker-run.sh 预置入口)
 | `enable_playwright` | boolean | — | `false` | 预装 Playwright（pip 包 + chromium 浏览器，有头/无头共用同一浏览器；浏览器固定在 `/opt/ms-playwright`，CLI 全局安装，容器内任意用户可用）。需要 target_codec 预装 Python。与 `enable_fe_framework=vue/react` 同开时：JS 版 `@playwright/test` 按 pip 版同一版本号安装并共用同一份 chromium（不重复下载），pip 版 CLI 改名 `playwright-py`，`playwright` 命令归 JS 版 |
 | `enable_oracle_instantclient` | choice | `none` / `runtime_deps_only` / `full` | `none` | Oracle Instant Client 19 安装模式：`none` 不安装；`runtime_deps_only` 只装运行依赖（`libaio1`/`libnsl2`）+ `oracledb==2.5.1` + 环境变量，客户端本体由 compose 从宿主机只读挂载到 `/opt/oracle/instantclient19`（多容器共用）；`full` 完整安装，构建期从 Oracle 官方直链下载 Basic 包解压进镜像（客户端随镜像分发，无需挂载）。需要 target_codec 预装 Python |
 | `preset_envs` | string | 用单个 `》` 分隔，如 `DB_HOST=10.0.0.1》DB_PORT=1521` | 空 | 预设环境变量，注入 app 与 dev 服务（同名值覆盖 Oracle 默认变量；值按字面量处理，`$` 无需转义） |
-| `npm_packages` | string | 用 `$` 分隔，如 `vite$webpack$webpack-cli$vue$react` | 空 | 构建期全局安装的 npm 包（需要 target_codec 含 Node.js：node24 / node；构建机联网安装，内网容器可直接使用）。Npm Download 产物默认从 `docker/deps/packages` 只读挂载到 `/opt/npm-packages`，运行时可用 `NPM_PACKAGES_DIR` 覆盖 |
+| `npm_packages` | string | 用 `$` 分隔，如 `vite$webpack$webpack-cli$vue$react` | 空 | 构建期全局安装的 npm 包（需要 target_codec 含 Node.js：node24；构建机联网安装，内网容器可直接使用）。Npm Download 产物默认从 `docker/deps/packages` 只读挂载到 `/opt/npm-packages`，运行时可用 `NPM_PACKAGES_DIR` 覆盖 |
 | `css_framework_install` | choice | `none` / `bootstrap_pack_in_artifact` / `bootstrap_install_via_npm` / `tailwind_pack_in_artifact` / `tailwind_install_via_npm` | `none` | 预装前端框架（版本固定拉最新版）：`bootstrap` / `tailwind` 各有 `*_pack_in_artifact`（构建期下载离线 tgz 随 Artifact 分发，install.sh 解压到 `<项目根>/src/vendor/`）与 `*_install_via_npm`（镜像内 npm 全局安装）两种方式，详见「前端框架预装」；`*_install_via_npm` 需要 target_codec 含 node24 |
 | `enable_fe_framework` | choice | `none` / `vue` / `react` | `none` | 前端完整技术栈：`vue` 时**自动启用 Node.js 24**（npm+pnpm+npx），并只在 **dev 镜像**预装 Vue 3 + TypeScript + Vite Plus 完整技术栈（Element Plus / Pinia / Vue Router / VueUse / Tailwind v4 / Reka UI + shadcn-vue / TipTap / Playwright 等，含 `node_modules`）；`react` 则为 React 19 + TypeScript + Vite Plus 完整技术栈（shadcn/ui nova + Base UI / React Router 7 / Zustand / TanStack Query / Tailwind v4 / dnd-kit / TipTap / Playwright 等，含 `node_modules`）。两者都会 **`source_layout` 联动为 `febe_separation`**：前端模板由 `make vue-init` / `make react-init` 初始化到 `web/`（不在源码根目录或 `app/`），模板骨架随 `docker/vue-template/` / `docker/react-template/` 分发。prod 镜像只保留后端依赖，前端 `dist/` 由 nginx 托管；`image_mode=prod-only` 时自动补建 dev 镜像。`enable_playwright` 同开时 JS 版 `@playwright/test` 与 pip 版 playwright 版本对齐并共用 chromium（pip 版 CLI 改名 `playwright-py`） |
 | `nginx_mode` | choice | `none` / `nginx_binary` / `nginx_service` | `none` | nginx 托管：`none` 不启用；`nginx_binary` 把 nginx 经 APT 装进镜像（docker-run.sh 启动时拉起，宿主机 3000 → 容器 80）；`nginx_service` 启动独立 nginx compose 服务（`nginx:stable`，宿主机 8080 → 容器 80）。启用时项目根生成 `nginx/default.conf` 配置模板（`febe_separation` 布局默认 `/api/` 反代后端、`/` 托管 `web/dist` 静态产物）；web 一律打包静态文件托管到 nginx |
@@ -111,7 +111,7 @@ make up (docker-run.sh 预置入口)
 - `platform` / `target_codec` / `source_layout` / `nginx_mode` / `enable_db` / `image_tag` / `enable_oracle_instantclient` / `css_framework_install` / `enable_fe_framework` 不在取值范围内
 - `pip_packages` / `enable_playwright` / `enable_oracle_instantclient` 需要 target_codec 预装 Python（python3.13 系列）
 - `golang_mods` 需要 target_codec 预装 Golang（golang1.20 / golang1.26 系列）
-- `npm_packages` / `css_framework_install=*_install_via_npm` 需要 target_codec 含 Node.js（node24 / node）
+- `npm_packages` / `css_framework_install=*_install_via_npm` 需要 target_codec 含 Node.js（node24）
 - `image_prefix` 含非法字符（仅允许小写字母/数字/`.`/`_`/`-`）
 - `env_file` 使用 `~`（不会展开，请写绝对路径或相对路径）
 - `preset_envs` 不是 `KEY=VALUE` 形式、变量名非法或重复
@@ -212,7 +212,7 @@ src 包内**只有 `docker-compose.yml.tpl` 模板，不包含渲染后的
 两个环境变量由 docker compose 在运行时以 `:-` 默认值语法解析。compose 还把项目根的
 `docker-run.sh` 只读挂载到
 容器 `/usr/local/bin/docker-run.sh`（覆盖镜像内 ENTRYPOINT 副本）；target_codec
-含 Node.js（node24 / node）时模板还会内置
+含 Node.js（node24）时模板还会内置
 `${NPM_PACKAGES_DIR:-./deps/packages}` 只读挂载；Oracle 为 `runtime_deps_only`
 模式时另有 `${ORACLE_CLIENT_DIR:-/opt/oracle/instantclient19}` 只读挂载。
 后两者都可在运行时用环境变量覆盖（`full` 模式客户端已打进镜像，不生成挂载）。
@@ -569,7 +569,7 @@ install.sh 复制改名而来）包含
 
 ## 前端离线开发（Node.js / npm）
 
-`target_codec` 含 Node.js（node24 / node）时（如 `python3.13 + node24(npm+pnpm+npx)`），镜像内置
+`target_codec` 含 Node.js（node24）时（如 `python3.13 + node24(npm+pnpm+npx)`），镜像内置
 Node.js 24 + npm + 全局 pnpm + npx（node24 = npm + pnpm + npx，从官方
 `node:24-bookworm-slim` 镜像复制，运行期无需联网），用于
 vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download** 工作流
@@ -623,7 +623,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
   `app/vendor/`），模板中直接引用其 `dist/` 下的 css/js
   静态资源即可。vendor 目录已存在时安装终止（避免覆盖）。
 - **`bootstrap_install_via_npm`**：构建期在镜像内
-  `npm install -g bootstrap@latest`（需要 target_codec 含 Node.js：node24 / node，缺失时构建前
+  `npm install -g bootstrap@latest`（需要 target_codec 含 Node.js：node24，缺失时构建前
   校验报错）。容器内静态资源位于
   `/usr/local/lib/node_modules/bootstrap/dist/`，用 `npm ls -g bootstrap`
   查看版本。
@@ -645,7 +645,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
 
 - **`tailwind_install_via_npm`**：构建期在镜像内
   `npm install -g tailwindcss@latest @tailwindcss/cli@latest`（两者按同一版本号
-  发布；需要 target_codec 含 Node.js：node24 / node）。容器内
+  发布；需要 target_codec 含 Node.js：node24）。容器内
   `tailwindcss --version` 查看版本，离线构建示例：
 
   ```bash
@@ -660,7 +660,7 @@ vite / webpack / vue / react 等前端框架的离线开发。与 **Npm Download
 - **`none`（默认）**：不安装任何前端框架。
 - `*_pack_in_artifact` 模式 vendor 目录已存在时安装终止（避免覆盖）；升级版本
   重新构建即可（自动拉取最新版），替换 vendor 目录。
-- `*_install_via_npm` 模式需要 target_codec 含 Node.js（node24 / node；不再自动补装 Node.js 24
+- `*_install_via_npm` 模式需要 target_codec 含 Node.js（node24；不再自动补装 Node.js 24
   + npm 镜像层，缺失时构建前校验报错）。
 
 ## Vue 前端技术栈（enable_fe_framework）
@@ -828,7 +828,7 @@ Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装�
 ### glibc 语义
 
 - 基础镜像按 target_codec 固定为 `python:3.13-slim-bookworm`、
-  `golang:<1.20/1.26>-slim-bookworm` 或 `debian:bookworm-slim`（none / node），
+  `golang:<1.20/1.26>-slim-bookworm` 或 `debian:bookworm-slim`（none / node24），
   均为 slim-bookworm（glibc 2.36），保证任何 manylinux ≤ 2.34 标签的 wheel 都可运行。
 - `glibc_version` 固定为 `2.28`（不再作为输入）：仅控制 **pip download 阶段
   选用的 manylinux 标签**，下载时会请求该 glibc 及其以下的所有 manylinux 标签
@@ -854,7 +854,7 @@ Node.js 24、`source_layout` 联动 `febe_separation`、只在 dev 镜像预装�
 - 启动方式由镜像 ENTRYPOINT（docker-run.sh）承载：镜像构建时 COPY
   `docker-run.sh` 并设为 `ENTRYPOINT ["/usr/local/bin/docker-run.sh"]`，脚本
   默认 `cd /app` 后运行预置入口（预装 Python 时 `python main.py`、纯 golang
-  时 `go run main.go`、none / node 时 `tail -f /dev/null` 保持常驻），带参数
+  时 `go run main.go`、none / node24 时 `tail -f /dev/null` 保持常驻），带参数
   调用时透传执行；compose 的 app 服务写
   `command: []`（不向 ENTRYPOINT 追加参数），并把项目根的 `docker-run.sh`
   只读挂载到镜像内同一路径覆盖副本。直接改项目根的 docker-run.sh 即可自定义
@@ -998,7 +998,7 @@ Client 19 解压到 `/opt/oracle/instantclient19`（或设置 `ORACLE_CLIENT_DIR
 改选 `full` 模式，客户端会直接打进镜像。验证命令见「Oracle Instant Client」一节。
 
 **Q: 前端项目怎么离线 `npm install` / 启动 vite / webpack？**
-构建时让 `target_codec` 含 Node.js（`node24` 或 `node`，如
+构建时让 `target_codec` 含 Node.js（`node24`，如
 `python3.13 + node24(npm+pnpm+npx)`），
 把 Npm Download 产物 `packages/` 内容放到项目根
 `docker/deps/packages/`（或运行时 `NPM_PACKAGES_DIR` 指定的目录），在项目根执行

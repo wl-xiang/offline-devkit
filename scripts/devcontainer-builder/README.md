@@ -91,7 +91,7 @@ scripts/devcontainer-builder/
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `PLATFORM` | `linux-arm64` | `linux-amd64` / `linux-arm64` |
-| `TARGET_CODEC` | `python3.13` | 预装语言环境（10 个选项：`python3.13` / `golang1.26` / `python3.13 + golang1.26` 及各自的 `+ node24(npm+pnpm+npx)` 变体，另加 `none` / `node` / `golang1.20` / `python3.13 + golang1.20`；node24 = npm + 全局 pnpm + npx，`node` = 仅 Node.js 24，`none` = 不预装语言运行时。Python 固定 3.13、Node 固定 24，Go 由选项决定 1.26 / 1.20） |
+| `TARGET_CODEC` | `python3.13` | 预装语言环境（10 个选项：`python3.13` / `golang1.26` / `python3.13 + golang1.26` 及各自的 `+ node24(npm+pnpm+npx)` 变体，另加 `none` / `node24` / `golang1.20` / `python3.13 + golang1.20`；node24 = npm + 全局 pnpm + npx，`node24` 单选 = 仅 Node.js 24，`none` = 不预装语言运行时。Python 固定 3.13、Node 固定 24，Go 由选项决定 1.26 / 1.20） |
 | `GLIBC_VERSION` | `2.28` | 固定值（workflow 不再暴露），控制 manylinux 标签 |
 | `PIP_MIRROR` | `pypi.org` | 固定值（workflow 不再暴露），pip 源 |
 | `PIP_PACKAGES` | 空 | `$` 分隔的 pip 包列表 |
@@ -102,7 +102,7 @@ scripts/devcontainer-builder/
 | `PRESET_ENVS` | 空 | 预设环境变量，单个 `》` 分隔的 `KEY=VALUE`（注入 app/dev 服务） |
 | `NODE_VERSION` | `24` | 固定值（workflow 不再暴露） |
 | `GO_VERSION` | 由 target_codec 决定（1.26 / 1.20） | 固定值（workflow 不再暴露），golang1.20 系列用 1.20，其余 1.26 |
-| `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 Node.js：node24 / node） |
+| `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 Node.js：node24） |
 | `NPM_REGISTRY` | `Official (npmjs.org)` | 固定为官方源（workflow 不再暴露） |
 | `ENABLE_FE_FRAMEWORK` | `none` | 前端完整技术栈：`none` / `vue` / `react`。`vue` 自动启用 Node 24（npm+pnpm+npx），并只在 dev 镜像预装 Vue 3 + TypeScript + Vite Plus（含 `node_modules`，`make vue-init` 离线初始化到前端目录）；`react` 预装 React 19 + TypeScript + Vite Plus（shadcn/ui nova + Base UI、React Router 7、Zustand、TanStack Query、Tailwind v4、dnd-kit、TipTap 等，`make react-init` 初始化）；prod 镜像只保留后端依赖，静态产物由 nginx 托管 |
 | `ENABLE_EXTRA_SERVICES` | `none` | 外挂服务原始值透传（`none` / `nginx` / `postgres16` / `mysql8.4` / `mongo9` / `nginx + …`）；`enable_nginx` / `enable_postgres` / `enable_mysql` / `enable_mongo` 布尔由该原始值解析派生，含 DB 服务时 app 自动 depends_on（等待健康检查通过） |

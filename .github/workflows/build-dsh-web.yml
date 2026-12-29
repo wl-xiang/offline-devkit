@@ -48,6 +48,70 @@ on:
           - 'linux/amd64'
           - 'linux/arm64'
           - 'linux/amd64,linux/arm64'
+      target_codec:
+        description: '预装语言运行时（与 Build DevContainer 同款选项；dsh-web 沿用镜像固定版本：python3.13 = Python 3.13，node24 = Node.js 26（dsh 运行必需，实际恒装），golang1.26 / golang1.20 = Go 1.27.5；none = 精简为仅 Node 工具链，不装 Python / Go）'
+        type: choice
+        required: true
+        default: 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+        options:
+          - 'python3.13'
+          - 'python3.13 + node24(npm+pnpm+npx)'
+          - 'golang1.26'
+          - 'golang1.26 + node24(npm+pnpm+npx)'
+          - 'python3.13 + golang1.26'
+          - 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+          - 'none'
+          - 'node24'
+          - 'golang1.20'
+          - 'python3.13 + golang1.20'
+      pip_packages:
+        description: 'Pip packages, separated by $ (e.g. numpy$pandas$requests). Leave empty for no extra packages. Requires a python3.13 target_codec.'
+        type: string
+        required: false
+        default: ''
+      npm_packages:
+        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Node.js 恒装（dsh 运行必需），无需其他前提。'
+        type: string
+        required: false
+        default: ''
+      golang_mods:
+        description: 'Go modules pre-downloaded into the image module cache (/go/pkg/mod), separated by $ (e.g. github.com/gin-gonic/gin@v1.10.0$golang.org/x/text@latest). Requires a golang target_codec.'
+        type: string
+        required: false
+        default: ''
+      apt_packages:
+        description: 'APT packages, space separated (e.g. git vim curl)'
+        type: string
+        required: false
+        default: ''
+      custom_install_cmd:
+        description: 'Custom install command executed in the image (e.g. curl https://xxx/install.sh | bash)'
+        type: string
+        required: false
+        default: ''
+      enable_playwright:
+        description: 'Preinstall Playwright (pip) + chromium browser (browsers at /opt/ms-playwright). Requires a python3.13 target_codec.'
+        type: boolean
+        required: true
+        default: false
+      enable_oracle_instantclient:
+        description: 'Oracle Instant Client 19 mode: none = install nothing; runtime_deps_only = runtime deps (libaio1/libnsl2) + env vars only, the client itself must be provided on the host and bind-mounted to /opt/oracle/instantclient19 via compose volumes; full = install the client + runtime deps into the image (downloaded at build time from the official Oracle URL). Requires a python3.13 target_codec.'
+        type: choice
+        required: true
+        default: 'none'
+        options:
+          - 'none'
+          - 'runtime_deps_only'
+          - 'full'
+      enable_fe_framework:
+        description: 'Frontend preset (dependencies only, no project template): vue = preinstall Vue toolchain CLIs (vite-plus / vue-tsc / shadcn-vue / tailwindcss etc.); react = preinstall React toolchain CLIs (vite-plus / shadcn / tailwindcss etc.); both append @playwright/test (version-aligned with pip playwright when enable_playwright). Node.js 恒装，无需其他前提。'
+        type: choice
+        required: true
+        default: 'none'
+        options:
+          - 'none'
+          - 'vue'
+          - 'react'
   push:
     tags:
       - 'w*'
@@ -83,6 +147,19 @@ jobs:
       allow_auth_version_exemption: ${{ steps.precheck.outputs.allow_auth_version_exemption }}
       extra_plugins: ${{ steps.validate.outputs.extra_plugins }}
       plugins_label: ${{ steps.precheck.outputs.plugins_label }}
+      target_codec: ${{ steps.validate.outputs.target_codec }}
+      python_enabled: ${{ steps.validate.outputs.python_enabled }}
+      go_enabled: ${{ steps.validate.outputs.go_enabled }}
+      base_image: ${{ steps.validate.outputs.base_image }}
+      pip_packages: ${{ steps.validate.outputs.pip_packages }}
+      npm_packages: ${{ steps.validate.outputs.npm_packages }}
+      golang_mods: ${{ steps.validate.outputs.golang_mods }}
+      apt_packages: ${{ steps.validate.outputs.apt_packages }}
+      custom_install_cmd: ${{ steps.validate.outputs.custom_install_cmd }}
+      enable_playwright: ${{ steps.validate.outputs.enable_playwright }}
+      enable_oracle_instantclient: ${{ steps.validate.outputs.enable_oracle_instantclient }}
+      enable_fe_framework: ${{ steps.validate.outputs.enable_fe_framework }}
+      fe_global_packages: ${{ steps.validate.outputs.fe_global_packages }}
       image_name: ${{ steps.validate.outputs.image_name }}
       date: ${{ steps.validate.outputs.date }}
       short_sha: ${{ steps.validate.outputs.short_sha }}
@@ -100,6 +177,15 @@ jobs:
           INPUT_DSH_EXTRA_PLUGINS: ${{ github.event_name == 'workflow_dispatch' && inputs.dsh_extra_plugins || '' }}
           INPUT_RELEASE_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_type || '' }}
           INPUT_PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || '' }}
+          INPUT_TARGET_CODEC: ${{ github.event_name == 'workflow_dispatch' && inputs.target_codec || '' }}
+          INPUT_PIP_PACKAGES: ${{ github.event_name == 'workflow_dispatch' && inputs.pip_packages || '' }}
+          INPUT_NPM_PACKAGES: ${{ github.event_name == 'workflow_dispatch' && inputs.npm_packages || '' }}
+          INPUT_GOLANG_MODS: ${{ github.event_name == 'workflow_dispatch' && inputs.golang_mods || '' }}
+          INPUT_APT_PACKAGES: ${{ github.event_name == 'workflow_dispatch' && inputs.apt_packages || '' }}
+          INPUT_CUSTOM_INSTALL_CMD: ${{ github.event_name == 'workflow_dispatch' && inputs.custom_install_cmd || '' }}
+          INPUT_ENABLE_PLAYWRIGHT: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_playwright || '' }}
+          INPUT_ENABLE_ORACLE_INSTANTCLIENT: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_oracle_instantclient || '' }}
+          INPUT_ENABLE_FE_FRAMEWORK: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_fe_framework || '' }}
           DSH_DEFAULT_VERSION: '0.3.0-rc.5'
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -126,6 +212,17 @@ jobs:
           SUMMARY_IMAGE_NAME: ${{ steps.validate.outputs.image_name }}
           SUMMARY_PLUGINS: ${{ steps.precheck.outputs.plugins_label }}
           SUMMARY_AUTH_EXEMPTION: ${{ steps.precheck.outputs.allow_auth_version_exemption }}
+          SUMMARY_TARGET_CODEC: ${{ steps.validate.outputs.target_codec }}
+          SUMMARY_PYTHON_ENABLED: ${{ steps.validate.outputs.python_enabled }}
+          SUMMARY_GO_ENABLED: ${{ steps.validate.outputs.go_enabled }}
+          SUMMARY_PIP_PACKAGES: ${{ steps.validate.outputs.pip_packages }}
+          SUMMARY_NPM_PACKAGES: ${{ steps.validate.outputs.npm_packages }}
+          SUMMARY_GOLANG_MODS: ${{ steps.validate.outputs.golang_mods }}
+          SUMMARY_APT_PACKAGES: ${{ steps.validate.outputs.apt_packages }}
+          SUMMARY_CUSTOM_INSTALL_CMD: ${{ steps.validate.outputs.custom_install_cmd }}
+          SUMMARY_ENABLE_PLAYWRIGHT: ${{ steps.validate.outputs.enable_playwright }}
+          SUMMARY_ENABLE_ORACLE: ${{ steps.validate.outputs.enable_oracle_instantclient }}
+          SUMMARY_ENABLE_FE: ${{ steps.validate.outputs.enable_fe_framework }}
         run: |
           {
             echo "## 🐳 DSH Web 镜像构建"
@@ -139,6 +236,20 @@ jobs:
             echo "| 目标平台 | \`${SUMMARY_PLATFORMS}\` |"
             echo "| 镜像名称 | \`${SUMMARY_IMAGE_NAME}\` |"
             echo "| 内置 + 额外插件 | \`${SUMMARY_PLUGINS}\` |"
+            runtime="Node.js（dsh 必需）"
+            [ "${SUMMARY_PYTHON_ENABLED}" = "true" ] && runtime="${runtime} + Python 3.13"
+            [ "${SUMMARY_GO_ENABLED}" = "true" ] && runtime="${runtime} + Go 1.27.5"
+            echo "| 预装运行时（target_codec=\`${SUMMARY_TARGET_CODEC}\`） | ${runtime} |"
+            extras=""
+            [ -n "${SUMMARY_PIP_PACKAGES}" ] && extras="${extras}pip: ${SUMMARY_PIP_PACKAGES}；"
+            [ -n "${SUMMARY_NPM_PACKAGES}" ] && extras="${extras}npm: ${SUMMARY_NPM_PACKAGES}；"
+            [ -n "${SUMMARY_GOLANG_MODS}" ] && extras="${extras}go mods: ${SUMMARY_GOLANG_MODS}；"
+            [ -n "${SUMMARY_APT_PACKAGES}" ] && extras="${extras}apt: ${SUMMARY_APT_PACKAGES}；"
+            [ -n "${SUMMARY_CUSTOM_INSTALL_CMD}" ] && extras="${extras}custom cmd: ✓；"
+            [ "${SUMMARY_ENABLE_PLAYWRIGHT}" = "true" ] && extras="${extras}playwright+chromium: ✓；"
+            [ "${SUMMARY_ENABLE_ORACLE}" != "none" ] && extras="${extras}oracle instantclient: ${SUMMARY_ENABLE_ORACLE}；"
+            [ "${SUMMARY_ENABLE_FE}" != "none" ] && extras="${extras}fe preset(${SUMMARY_ENABLE_FE}): ✓；"
+            echo "| 附加依赖 | ${extras:-无} |"
             if [ "${SUMMARY_AUTH_EXEMPTION}" = "true" ]; then
               echo "| 鉴权插件兼容方式 | ⚠️ 官方 allow-version 精确版本豁免（--accept-risk 试验性实测，原生 peer 尚未声明支持该 dsh 版本） |"
             fi
@@ -209,6 +320,18 @@ jobs:
             AUTH_PLUGIN_VERSION=${{ needs.prepare.outputs.auth_plugin_version }}
             ALLOW_AUTH_VERSION_EXEMPTION=${{ needs.prepare.outputs.allow_auth_version_exemption }}
             DSH_EXTRA_PLUGINS=${{ needs.prepare.outputs.extra_plugins }}
+            BASE_IMAGE=${{ needs.prepare.outputs.base_image }}
+            TARGET_CODEC=${{ needs.prepare.outputs.target_codec }}
+            ENABLE_GO=${{ needs.prepare.outputs.go_enabled }}
+            PIP_PACKAGES=${{ needs.prepare.outputs.pip_packages }}
+            NPM_PACKAGES=${{ needs.prepare.outputs.npm_packages }}
+            GOLANG_MODS=${{ needs.prepare.outputs.golang_mods }}
+            APT_PACKAGES=${{ needs.prepare.outputs.apt_packages }}
+            CUSTOM_INSTALL_CMD=${{ needs.prepare.outputs.custom_install_cmd }}
+            ENABLE_PLAYWRIGHT=${{ needs.prepare.outputs.enable_playwright }}
+            ENABLE_ORACLE_INSTANTCLIENT=${{ needs.prepare.outputs.enable_oracle_instantclient }}
+            ENABLE_FE_FRAMEWORK=${{ needs.prepare.outputs.enable_fe_framework }}
+            FE_GLOBAL_PACKAGES=${{ needs.prepare.outputs.fe_global_packages }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

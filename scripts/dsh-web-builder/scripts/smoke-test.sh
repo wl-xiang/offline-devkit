@@ -4,7 +4,9 @@
 #
 #   对已构建好的本地镜像用 docker run 启动容器，逐项执行 11 项断言：
 #     1. 容器在限定时间内可访问（健康）
-#     2. 容器内 dsh / node / go / python3 版本与镜像内 build-info.json 一致
+#     2. 容器内 dsh / node 版本与镜像内 build-info.json 一致；go / python3 为
+#        target_codec 可选组件：build-info.json 记录了版本则必须一致，未记录
+#        （target_codec 未预装）则容器内不得存在该命令
 #     3. 首次启动 /api/auth/status 的 registered 为 false（镜像未预置账号）
 #     4. 用非回环 Host 头经映射端口请求受保护 /api/* 返回 401 或跳转登录页
 #     5. POST /api/auth/register 注册成功；再次注册被拒绝
@@ -173,14 +175,28 @@ bi_py="$(json_get "${TMP_DIR}/build-info.json" .pythonVersion || true)"
 
 got_dsh="$(docker exec "${C_MAIN}" dsh --version 2>&1 | tr -d '\r' | tr -d '[:space:]')"
 got_node="$(docker exec "${C_MAIN}" node -v 2>&1 | tr -d '\r' | tr -d '[:space:]')"
-got_go="$(docker exec "${C_MAIN}" go version 2>&1 | tr -d '\r')"
-got_py="$(docker exec "${C_MAIN}" python3 --version 2>&1 | tr -d '\r')"
+got_go="$(docker exec "${C_MAIN}" go version 2>&1 | tr -d '\r' || true)"
+got_py="$(docker exec "${C_MAIN}" python3 --version 2>&1 | tr -d '\r' || true)"
 
 v2_ok=1
 case "${got_dsh}" in *"${bi_dsh}"*) ;; *) v2_ok=0; log "dsh 版本不符：期望含 ${bi_dsh}，实际 ${got_dsh}" ;; esac
 [ "${got_node}" = "${bi_node}" ] || { v2_ok=0; log "node 版本不符：期望 ${bi_node}，实际 ${got_node}"; }
-case "${got_go}" in *"${bi_go}"*) ;; *) v2_ok=0; log "go 版本不符：期望含 ${bi_go}，实际 ${got_go}" ;; esac
-case "${got_py}" in *"${bi_py}"*) ;; *) v2_ok=0; log "python 版本不符：期望含 ${bi_py}，实际 ${got_py}" ;; esac
+if [ -n "${bi_go}" ]; then
+  case "${got_go}" in *"${bi_go}"*) ;; *) v2_ok=0; log "go 版本不符：期望含 ${bi_go}，实际 ${got_go}" ;; esac
+else
+  # target_codec 未预装 Go：容器内不得存在 go 命令
+  if docker exec "${C_MAIN}" sh -c 'command -v go' >/dev/null 2>&1; then
+    v2_ok=0; log "build-info 未记录 go（target_codec 未预装），但容器内存在 go 命令"
+  fi
+fi
+if [ -n "${bi_py}" ]; then
+  case "${got_py}" in *"${bi_py}"*) ;; *) v2_ok=0; log "python 版本不符：期望含 ${bi_py}，实际 ${got_py}" ;; esac
+else
+  # target_codec 未预装 Python：容器内不得存在 python3 命令
+  if docker exec "${C_MAIN}" sh -c 'command -v python3' >/dev/null 2>&1; then
+    v2_ok=0; log "build-info 未记录 python（target_codec 未预装），但容器内存在 python3 命令"
+  fi
+fi
 if [ -n "${DSH_VERSION_EXPECTED:-}" ] && [ "${DSH_VERSION_EXPECTED}" != "latest" ]; then
   case "${got_dsh}" in *"${DSH_VERSION_EXPECTED}"*) ;; *) v2_ok=0; log "dsh 版本与 workflow 解析值不符：期望 ${DSH_VERSION_EXPECTED}，实际 ${got_dsh}" ;; esac
 fi

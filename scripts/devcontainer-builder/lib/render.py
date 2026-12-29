@@ -514,7 +514,7 @@ def _base_mapping(p):
 def _base_image(p):
     """基础镜像：预装 Python 时用 python:slim-bookworm，纯 Golang 时用
     golang:<版本>-slim-bookworm（python+go 组合在 python 基础上 COPY golang
-    工具链）；none / node（无 Python/Go）用 debian:slim-bookworm。"""
+    工具链）；none / node24（无 Python/Go）用 debian:slim-bookworm。"""
     if p.python_enabled:
         return f"python:{PYTHON_VERSION}-slim-bookworm"
     if p.go_enabled:
@@ -1483,7 +1483,7 @@ def render_docker_run_sh(p):
 
     - 预装 Python → python main.py（python3.13 + golang 组合同为 python 优先）；
     - 纯 Golang → go run main.go；
-    - none / node（无 Python/Go 入口）→ 保持容器常驻（tail -f /dev/null）；
+    - none / node24（无 Python/Go 入口）→ 保持容器常驻（tail -f /dev/null）；
     - nginx_binary 模式：默认启动时先拉起容器内 nginx（APT 安装，反代/静态托管）。
     带参数调用时透传执行（`docker compose run --rm app <命令>` 仍可用）。
     SRC Bundle 随包分发，install.sh 安装到项目根，compose 只读挂载覆盖镜像内

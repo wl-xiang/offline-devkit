@@ -23,9 +23,8 @@ ARCH_MAP = {
 }
 
 # 预装语言环境（target_codec，单个下拉参数）：python / golang / node 的组合。
-# node24 含 npm + 全局 pnpm + npx（npx 随 npm），node 为同版本 Node.js 的
-# 简写（仅 Node，无 Python/Go）。python 版本固定 3.13、node 固定 24；
-# golang 支持 1.26（默认）与 1.20 两个版本，由选项文本决定。
+# node24 含 npm + 全局 pnpm + npx（npx 随 npm）。python 版本固定 3.13、
+# node 固定 24；golang 支持 1.26（默认）与 1.20 两个版本，由选项文本决定。
 TARGET_CODEC_CHOICES = (
     "python3.13",
     "python3.13 + node24(npm+pnpm+npx)",
@@ -34,7 +33,7 @@ TARGET_CODEC_CHOICES = (
     "python3.13 + golang1.26",
     "python3.13 + golang1.26 + node24(npm+pnpm+npx)",
     "none",
-    "node",
+    "node24",
     "golang1.20",
     "python3.13 + golang1.20",
 )
@@ -55,9 +54,9 @@ TARGET_CODEC_GO_VERSIONS = {
 }
 
 # 无 Python / Go 且仅本参数的 target_codec：none = 不预装任何语言运行时，
-# node = 仅 Node.js 24（npm + pnpm + npx）
+# node24 = 仅 Node.js 24（npm + pnpm + npx）
 TARGET_CODEC_NONE = "none"
-TARGET_CODEC_NODE = "node"
+TARGET_CODEC_NODE = "node24"
 
 # 外挂 DB 服务（enable_db，单个下拉参数；nginx 不在此列，由 nginx_mode 决定）。
 # DB 服务启用时 app 服务自动 depends_on（等待健康检查通过），无需用户配置；
@@ -424,7 +423,7 @@ class Params:
 
     @property
     def node_in_target(self):
-        """target_codec 显式预装 Node.js 24（node24 或 node；prod/dev 都带 Node）。"""
+        """target_codec 显式预装 Node.js 24（node24；prod/dev 都带 Node）。"""
         return "node24" in self.target_codec or self.target_codec == TARGET_CODEC_NODE
 
     @property

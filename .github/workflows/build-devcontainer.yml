@@ -12,7 +12,7 @@ on:
           - 'linux-amd64'
           - 'linux-arm64'
       target_codec:
-        description: 'Preinstalled language runtimes (python3.13 / golang1.26 / golang1.20 / node24 with npm+pnpm+npx; none = no runtime, node = Node.js 24 only)'
+        description: 'Preinstalled language runtimes (python3.13 / golang1.26 / golang1.20 / node24 with npm+pnpm+npx; none = no runtime, node24 = Node.js 24 only)'
         type: choice
         required: true
         default: 'python3.13'
@@ -24,7 +24,7 @@ on:
           - 'python3.13 + golang1.26'
           - 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
           - 'none'
-          - 'node'
+          - 'node24'
           - 'golang1.20'
           - 'python3.13 + golang1.20'
       source_layout:
@@ -75,12 +75,12 @@ on:
         required: false
         default: ''
       npm_packages:
-        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24 / node). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
+        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
         type: string
         required: false
         default: ''
       css_framework_install:
-        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node24 / node). See repo docs for details.'
+        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node24). See repo docs for details.'
         type: choice
         required: true
         default: 'none'
