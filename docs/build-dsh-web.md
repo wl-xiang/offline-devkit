@@ -1,6 +1,6 @@
 # Build DSH Web Image（DSH Web Docker 镜像构建）
 
-`Build DSH Web Image`（`.github/workflows/build-dsh-web.yml`）构建可暴露到公网并强制登录鉴权的 DeepSeek Harness（dsh）Web Docker 镜像：基于 `python:3.13-slim-bookworm`，预装 Node.js 26、Go 1.27、pnpm、Docker CLI（仅客户端）与内置插件（`dsh-better-sidebar`、`dsh-web-startup-auth`），支持追加额外插件，产出可推送到 GHCR 或导出为离线镜像包（artifact），配合 Compose 在 Linux AMD64 / ARM64 服务器部署。
+`Build DSH Web Image`（`.github/workflows/build-dsh-web.yml`）构建可暴露到公网并强制登录鉴权的 DeepSeek Harness（dsh）Web Docker 镜像：基础镜像按 `target_codec` 自动选择（含 python3.13 时 `python:3.13-slim-bookworm`，否则 `debian:bookworm-slim`），恒装 Node.js 26（dsh 运行必需）、pnpm、Docker CLI（仅客户端）与内置插件（`dsh-better-sidebar`、`dsh-web-startup-auth`），Go / Python 与 pip、npm、Go modules、APT 附加包、Playwright、Oracle Instant Client、前端工具链预设等运行环境由 `target_codec` 及同款 Build DevContainer 参数控制，支持追加额外插件，产出可推送到 GHCR 或导出为离线镜像包（artifact），配合 Compose 在 Linux AMD64 / ARM64 服务器部署。
 
 > 部署、变量表、备份恢复与升级回滚、修改/重置密码、反向代理参考配置、已知限制与故障排查，见 **[scripts/dsh-web-builder/README.md](../scripts/dsh-web-builder/README.md)**；设计与实测复核记录见 [scripts/dsh-web-builder/docs/dsh-web-docker-plan.md](../scripts/dsh-web-builder/docs/dsh-web-docker-plan.md)。
 
@@ -18,6 +18,15 @@
 | `dsh_extra_plugins` | 否 | 文本 | 空 | 英文逗号分隔的额外插件规格，内容即 `dsh plugin --profile web add` 后面的部分，例如 `pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git` |
 | `release_type` | 是 | `ghcr` / `artifact` | `ghcr` | `ghcr` 推送到 GitHub Container Registry；`artifact` 导出离线镜像包作为 Artifact（保留 14 天） |
 | `platforms` | 是 | 下拉 choice：`linux/amd64` / `linux/arm64` / `linux/amd64,linux/arm64` | `linux/amd64` | 目标平台（下拉菜单单选；选 `linux/amd64,linux/arm64` 表示双平台，自动展开为两个并行构建矩阵） |
+| `target_codec` | 是 | 下拉 choice：与 Build DevContainer 同款 10 个选项 | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合。dsh-web 沿用镜像固定版本：`python3.13` = Python 3.13、`node26` = Node.js 26（恒装）、`golang1.27` / `golang1.20` = Go 1.27.5；`none` / `node26` = 精简为仅 Node 工具链（基础镜像换 `debian:bookworm-slim`） |
+| `pip_packages` | 否 | 文本，`$` 分隔 | 空 | pip 附加包（如 `numpy$pandas>=2.0`）；需要 `target_codec` 含 python3.13 |
+| `npm_packages` | 否 | 文本，`$` 分隔 | 空 | npm 附加全局包（如 `vite$webpack`）；Node 恒装，无需其他前提 |
+| `golang_mods` | 否 | 文本，`$` 分隔 | 空 | 预下载进 `/go/pkg/mod` 的 Go modules（可带 `@版本`）；需要 `target_codec` 含 golang |
+| `apt_packages` | 否 | 文本，空格分隔 | 空 | APT 附加包（如 `git vim curl`） |
+| `custom_install_cmd` | 否 | 文本 | 空 | 镜像内自定义安装命令（最后执行；不含换行符） |
+| `enable_playwright` | 是 | boolean | `false` | 预装 Playwright（pip）+ chromium（`/opt/ms-playwright`）；需要 `target_codec` 含 python3.13 |
+| `enable_oracle_instantclient` | 是 | 下拉 choice：`none` / `runtime_deps_only` / `full` | `none` | Oracle Instant Client 19（`runtime_deps_only` 客户端由宿主机挂载，`full` 构建期下载进镜像）；需要 `target_codec` 含 python3.13 |
+| `enable_fe_framework` | 是 | 下拉 choice：`none` / `vue` / `react` | `none` | 前端工具链预设（仅依赖不装项目模板）：`vue` / `react` 各预装对应工具链 CLI 并追加版本对齐的 `@playwright/test`；Node 恒装，无需其他前提 |
 
 ## 流水线阶段
 

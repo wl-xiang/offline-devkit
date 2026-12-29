@@ -31,7 +31,7 @@ scripts/devcontainer-builder/
     ├── Dockerfile.devonly.tmpl    # 仅 dev 镜像模式的单阶段 Dockerfile
     ├── Dockerfile.oracle.tmpl     # Oracle runtime_deps_only 块：运行依赖/环境变量（客户端由 compose 挂载）
     ├── Dockerfile.oracle.full.tmpl # Oracle full 块：运行依赖 + 官方 Basic 包下载解压 + 环境变量
-    ├── Dockerfile.node.tmpl       # Node.js/npm 块（从官方 node 镜像复制，target_codec 含 node24 时插入）
+    ├── Dockerfile.node.tmpl       # Node.js/npm 块（从官方 node 镜像复制，target_codec 含 node26 时插入）
     ├── Dockerfile.vue.tmpl        # Vue 3 + TypeScript + Vite Plus 块（仅 dev 阶段；全局 CLI + /opt/vue-template）
     ├── Dockerfile.react.tmpl      # React 19 + TypeScript + Vite Plus 块（仅 dev 阶段；全局 CLI + /opt/react-template）
     ├── vue/                       # Vue 启动模板（package.json/pnpm-workspace.yaml/.vscode/vite.config/src 等；
@@ -91,7 +91,7 @@ scripts/devcontainer-builder/
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `PLATFORM` | `linux-arm64` | `linux-amd64` / `linux-arm64` |
-| `TARGET_CODEC` | `python3.13` | 预装语言环境（10 个选项：`python3.13` / `golang1.26` / `python3.13 + golang1.26` 及各自的 `+ node24(npm+pnpm+npx)` 变体，另加 `none` / `node` / `golang1.20` / `python3.13 + golang1.20`；node24 = npm + 全局 pnpm + npx，`node` = 仅 Node.js 24，`none` = 不预装语言运行时。Python 固定 3.13、Node 固定 24，Go 由选项决定 1.26 / 1.20） |
+| `TARGET_CODEC` | `python3.13` | 预装语言环境（10 个选项：`python3.13` / `golang1.27` / `python3.13 + golang1.27` 及各自的 `+ node26(npm+pnpm+npx)` 变体，另加 `none` / `node26` / `golang1.20` / `python3.13 + golang1.20`；node26 = npm + 全局 pnpm + npx，`node26` 单选 = 仅 Node.js 26，`none` = 不预装语言运行时。Python 固定 3.13、Node 固定 26，Go 由选项决定 1.27 / 1.20） |
 | `GLIBC_VERSION` | `2.28` | 固定值（workflow 不再暴露），控制 manylinux 标签 |
 | `PIP_MIRROR` | `pypi.org` | 固定值（workflow 不再暴露），pip 源 |
 | `PIP_PACKAGES` | 空 | `$` 分隔的 pip 包列表 |
@@ -100,11 +100,11 @@ scripts/devcontainer-builder/
 | `CUSTOM_INSTALL_CMD` | 空 | 镜像内的个性化安装命令 |
 | `ENABLE_ORACLE_INSTANTCLIENT` | `none` | `none` / `runtime_deps_only`（运行依赖 + 环境变量 + `oracledb==2.5.1`，客户端由 compose 挂载）/ `full`（运行时依赖 + 官方 Basic 包完整安装进镜像） |
 | `PRESET_ENVS` | 空 | 预设环境变量，单个 `》` 分隔的 `KEY=VALUE`（注入 app/dev 服务） |
-| `NODE_VERSION` | `24` | 固定值（workflow 不再暴露） |
-| `GO_VERSION` | 由 target_codec 决定（1.26 / 1.20） | 固定值（workflow 不再暴露），golang1.20 系列用 1.20，其余 1.26 |
-| `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 Node.js：node24 / node） |
+| `NODE_VERSION` | `26` | 固定值（workflow 不再暴露） |
+| `GO_VERSION` | 由 target_codec 决定（1.27 / 1.20） | 固定值（workflow 不再暴露），golang1.20 系列用 1.20，其余 1.27 |
+| `NPM_PACKAGES` | 空 | `$` 分隔的全局 npm 包（需 target_codec 含 Node.js：node26） |
 | `NPM_REGISTRY` | `Official (npmjs.org)` | 固定为官方源（workflow 不再暴露） |
-| `ENABLE_FE_FRAMEWORK` | `none` | 前端完整技术栈：`none` / `vue` / `react`。`vue` 自动启用 Node 24（npm+pnpm+npx），并只在 dev 镜像预装 Vue 3 + TypeScript + Vite Plus（含 `node_modules`，`make vue-init` 离线初始化到前端目录）；`react` 预装 React 19 + TypeScript + Vite Plus（shadcn/ui nova + Base UI、React Router 7、Zustand、TanStack Query、Tailwind v4、dnd-kit、TipTap 等，`make react-init` 初始化）；prod 镜像只保留后端依赖，静态产物由 nginx 托管 |
+| `ENABLE_FE_FRAMEWORK` | `none` | 前端完整技术栈：`none` / `vue` / `react`。`vue` 自动启用 Node 26（npm+pnpm+npx），并只在 dev 镜像预装 Vue 3 + TypeScript + Vite Plus（含 `node_modules`，`make vue-init` 离线初始化到前端目录）；`react` 预装 React 19 + TypeScript + Vite Plus（shadcn/ui nova + Base UI、React Router 7、Zustand、TanStack Query、Tailwind v4、dnd-kit、TipTap 等，`make react-init` 初始化）；prod 镜像只保留后端依赖，静态产物由 nginx 托管 |
 | `ENABLE_EXTRA_SERVICES` | `none` | 外挂服务原始值透传（`none` / `nginx` / `postgres16` / `mysql8.4` / `mongo9` / `nginx + …`）；`enable_nginx` / `enable_postgres` / `enable_mysql` / `enable_mongo` 布尔由该原始值解析派生，含 DB 服务时 app 自动 depends_on（等待健康检查通过） |
 | `BUILD_DEV_IMAGE` | `true` | 是否构建 dev 镜像 |
 | `DEV_IMAGE_ONLY` | `false` | 仅构建 dev 镜像：不再区分 prod/dev，部署也用 dev 镜像，镜像归档只含该镜像（优先于 `BUILD_DEV_IMAGE`） |
@@ -220,7 +220,7 @@ manylinux 平台标签 + `--python-version` 交叉下载 + 镜像源），但**�
   按清单装，否则装目录下全部 `*.whl`（空清单不会静默 no-op）。回滚 = 重新
   docker load 原 `devcontainer-docker-images_<架构>_<时间戳>.tgz`。workflow 的
   Verify 步骤含 mock docker 干跑回归测试，持续断言补装上下文不受
-  .dockerignore 影响。target_codec 含 node24 时 build.sh 还支持一键加载前端
+  .dockerignore 影响。target_codec 含 node26 时 build.sh 还支持一键加载前端
   依赖：把 Npm Download Action 产物的 `packages/` 内容放到
   `docker/deps/packages/`，执行 `bash docker/build.sh` 即通过 dev 服务容器
   离线安装到挂载的源码目录（/app）。
@@ -232,12 +232,12 @@ manylinux 平台标签 + `--python-version` 交叉下载 + 镜像源），但**�
   [oracle2excel](https://github.com/wl-xiang/oracle2excel/blob/main/Dockerfile)
   在构建期下载官方 Instant Client 19 Basic 包并解压进镜像（客户端随镜像分发，
   不生成挂载）。后两者都追加 `oracledb==2.5.1`；
-  node24（`target_codec` 含 node24）→ 从官方 `node:24-bookworm-slim` 复制
-  node/npm 并经 npm 全局安装 pnpm（node24 = npm + pnpm + npx），可选
+  node26（`target_codec` 含 node26）→ 从官方 `node:26-bookworm-slim` 复制
+  node/npm 并经 npm 全局安装 pnpm（node26 = npm + pnpm + npx），可选
   `npm_packages` 构建期从官方 npm 源全局安装；Npm Download 产物目录由 compose
   只读挂载到 `/opt/npm-packages`，配合 `make npm-install` 离线安装前端依赖
   （`css_framework_install=*_install_via_npm` 等 npm 依赖不再自动补装 Node 层，
-  target_codec 缺 node24 时直接校验报错）。
+  target_codec 缺 node26 时直接校验报错）。
   预装 pip 包并入 requirements.txt 与 pip download（用户显式列出同名包时
   以用户声明为准），环境变量与 workflow inputs 一一对应；
   `enable_playwright` → 追加 pip 包 `playwright`，并在 INSTALL 之后执行

@@ -82,7 +82,7 @@ def main():
              f"source_layout 联动 febe_separation, "
              f"node_dev_only={p.node_dev_only})" if p.fe_enabled else ""))
     if p.fe_enabled and not p.node_in_target:
-        print(f"  注意: enable_fe_framework={p.fe_framework} 自动启用 Node 24，"
+        print(f"  注意: enable_fe_framework={p.fe_framework} 自动启用 Node 26，"
               "且前端依赖只安装进 dev 镜像（prod 仅保留后端依赖）")
     print(f"  enable_sync_tool={p.enable_sync_tool}"
           + (f" (push image={p.sync_image})" if p.enable_sync_tool else ""))

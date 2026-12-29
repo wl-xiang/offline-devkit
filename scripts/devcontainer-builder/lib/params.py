@@ -23,41 +23,40 @@ ARCH_MAP = {
 }
 
 # 预装语言环境（target_codec，单个下拉参数）：python / golang / node 的组合。
-# node24 含 npm + 全局 pnpm + npx（npx 随 npm），node 为同版本 Node.js 的
-# 简写（仅 Node，无 Python/Go）。python 版本固定 3.13、node 固定 24；
-# golang 支持 1.26（默认）与 1.20 两个版本，由选项文本决定。
+# node26 含 npm + 全局 pnpm + npx（npx 随 npm）。python 版本固定 3.13、
+# node 固定 26；golang 支持 1.27（默认）与 1.20 两个版本，由选项文本决定。
 TARGET_CODEC_CHOICES = (
     "python3.13",
-    "python3.13 + node24(npm+pnpm+npx)",
-    "golang1.26",
-    "golang1.26 + node24(npm+pnpm+npx)",
-    "python3.13 + golang1.26",
-    "python3.13 + golang1.26 + node24(npm+pnpm+npx)",
+    "python3.13 + node26(npm+pnpm+npx)",
+    "golang1.27",
+    "golang1.27 + node26(npm+pnpm+npx)",
+    "python3.13 + golang1.27",
+    "python3.13 + golang1.27 + node26(npm+pnpm+npx)",
     "none",
-    "node",
+    "node26",
     "golang1.20",
     "python3.13 + golang1.20",
 )
 
 PYTHON_VERSION = "3.13"
-GO_VERSION = "1.26"
-GO_VERSION_CHOICES = ("1.20", "1.26")
-NODE_VERSION = "24"
+GO_VERSION = "1.27"
+GO_VERSION_CHOICES = ("1.20", "1.27")
+NODE_VERSION = "26"
 
 # target_codec 选项 → 预装 Go 版本（未预装 Go 的选项不在表中）
 TARGET_CODEC_GO_VERSIONS = {
-    "golang1.26": "1.26",
-    "golang1.26 + node24(npm+pnpm+npx)": "1.26",
-    "python3.13 + golang1.26": "1.26",
-    "python3.13 + golang1.26 + node24(npm+pnpm+npx)": "1.26",
+    "golang1.27": "1.27",
+    "golang1.27 + node26(npm+pnpm+npx)": "1.27",
+    "python3.13 + golang1.27": "1.27",
+    "python3.13 + golang1.27 + node26(npm+pnpm+npx)": "1.27",
     "golang1.20": "1.20",
     "python3.13 + golang1.20": "1.20",
 }
 
 # 无 Python / Go 且仅本参数的 target_codec：none = 不预装任何语言运行时，
-# node = 仅 Node.js 24（npm + pnpm + npx）
+# node26 = 仅 Node.js 26（npm + pnpm + npx）
 TARGET_CODEC_NONE = "none"
-TARGET_CODEC_NODE = "node"
+TARGET_CODEC_NODE = "node26"
 
 # 外挂 DB 服务（enable_db，单个下拉参数；nginx 不在此列，由 nginx_mode 决定）。
 # DB 服务启用时 app 服务自动 depends_on（等待健康检查通过），无需用户配置；
@@ -218,7 +217,7 @@ FRAMEWORK_VENDOR_DIR = "vendor"
 
 # 前端完整技术栈（enable_fe_framework，单个下拉参数）：
 #   none  = 不安装
-#   vue   = 自动启用 Node.js 24（npm + pnpm + npx），并在 **dev 镜像** 内预装
+#   vue   = 自动启用 Node.js 26（npm + pnpm + npx），并在 **dev 镜像** 内预装
 #           Vue 3 + TypeScript + Vite Plus 完整技术栈；prod 镜像只保留后端依赖，
 #           静态产物由 nginx 托管（前端依赖不进 prod 镜像，减小体积）。
 #   react = 同上，但预装 React 19 + TypeScript + Vite Plus 完整技术栈
@@ -404,7 +403,7 @@ class Params:
 
     @property
     def go_enabled(self):
-        """target_codec 预装 Golang（golang1.20 / golang1.26 系列）。"""
+        """target_codec 预装 Golang（golang1.20 / golang1.27 系列）。"""
         return self.target_codec in TARGET_CODEC_GO_VERSIONS
 
     @property
@@ -424,25 +423,25 @@ class Params:
 
     @property
     def node_in_target(self):
-        """target_codec 显式预装 Node.js 24（node24 或 node；prod/dev 都带 Node）。"""
-        return "node24" in self.target_codec or self.target_codec == TARGET_CODEC_NODE
+        """target_codec 显式预装 Node.js 26（node26；prod/dev 都带 Node）。"""
+        return "node26" in self.target_codec or self.target_codec == TARGET_CODEC_NODE
 
     @property
     def enable_node(self):
-        """有效启用 Node.js 24（npm + 全局 pnpm + npx）。
+        """有效启用 Node.js 26（npm + 全局 pnpm + npx）。
 
-        target_codec 含 node24，或 enable_fe_framework=vue/react（自动激活 Node）。
+        target_codec 含 node26，或 enable_fe_framework=vue/react（自动激活 Node）。
         """
         return self.node_in_target or self.fe_enabled
 
     @property
     def node_in_prod(self):
-        """prod 镜像是否包含 Node：仅 target_codec 显式含 node24 时。"""
+        """prod 镜像是否包含 Node：仅 target_codec 显式含 node26 时。"""
         return self.node_in_target
 
     @property
     def node_dev_only(self):
-        """Node 由前端预设自动带出且 target_codec 未显式含 node24：只装进 dev 镜像。"""
+        """Node 由前端预设自动带出且 target_codec 未显式含 node26：只装进 dev 镜像。"""
         return self.fe_enabled and not self.node_in_target
 
     @property
@@ -833,7 +832,7 @@ def load():
         ).lower(),
         preset_envs=_env("PRESET_ENVS", ""),
         node_version=_env("NODE_VERSION", NODE_VERSION),
-        # Go 版本由 target_codec 决定（golang1.20 / golang1.26 系列）
+        # Go 版本由 target_codec 决定（golang1.20 / golang1.27 系列）
         go_version=TARGET_CODEC_GO_VERSIONS.get(
             _env("TARGET_CODEC", "python3.13"), GO_VERSION
         ),
@@ -919,24 +918,24 @@ def validate(p):
         if p.pip_package_list:
             raise ParamError(
                 "pip_packages 需要 target_codec 预装 Python"
-                "（python3.13 / python3.13 + golang1.26 系列）"
+                "（python3.13 / python3.13 + golang1.27 系列）"
             )
         if p.enable_playwright:
             raise ParamError(
                 "enable_playwright 需要 target_codec 预装 Python"
-                "（python3.13 / python3.13 + golang1.26 系列）"
+                "（python3.13 / python3.13 + golang1.27 系列）"
             )
         if p.oracle_enabled:
             raise ParamError(
                 "enable_oracle_instantclient 需要 target_codec 预装 Python"
-                "（python3.13 / python3.13 + golang1.26 系列）"
+                "（python3.13 / python3.13 + golang1.27 系列）"
             )
-    # *_install_via_npm 需要镜像内有 npm：target_codec 须含 node24
+    # *_install_via_npm 需要镜像内有 npm：target_codec 须含 node26
     if (p.css_framework_install.endswith("_install_via_npm")
             and not p.enable_node):
         raise ParamError(
             f"css_framework_install={p.css_framework_install} 需要 target_codec "
-            "预装 Node.js（node24 系列）"
+            "预装 Node.js（node26 系列）"
         )
     if p.npm_registry not in NPM_REGISTRIES and p.npm_registry != NPM_OTHER_REGISTRY:
         raise ParamError(
@@ -960,7 +959,7 @@ def validate(p):
         )
     if p.npm_packages and not p.enable_node:
         raise ParamError(
-            "npm_packages 需要 target_codec 预装 Node.js（node24 系列）"
+            "npm_packages 需要 target_codec 预装 Node.js（node26 系列）"
         )
     for pkg in p.npm_package_list:
         if not NPM_PACKAGE_RE.match(pkg):
@@ -1002,7 +1001,7 @@ def validate(p):
     if p.golang_mod_list and not p.go_enabled:
         raise ParamError(
             "golang_mods 需要 target_codec 预装 Golang"
-            "（golang1.20 / golang1.26 系列）"
+            "（golang1.20 / golang1.27 系列）"
         )
     for mod in p.golang_mod_list:
         if not GO_MODULE_RE.match(mod):

@@ -1,8 +1,14 @@
 # =============================================================================
 # DSH Web 镜像
 #
-#   镜像内容：Python 3.13 基础镜像 + Node / Go / pnpm / Docker CLI + dsh
-#             + 内置插件（dsh-better-sidebar、dsh-web-startup-auth）+ 可选额外插件
+#   镜像内容：Python 3.13 基础镜像（BASE_IMAGE 由 workflow 按 target_codec 传入，
+#             不预装 Python 时为 debian:bookworm-slim）+ Node / Go / pnpm
+#             + Docker CLI + dsh + 内置插件（dsh-better-sidebar、
+#             dsh-web-startup-auth）+ 可选额外插件
+#   预装语言运行时由 target_codec 控制（与 Build DevContainer 同款选项；dsh-web
+#   沿用镜像固定版本：Python 3.13、Node 26.15.1 恒装（dsh 运行必需）、Go 1.27.5），
+#   并支持 pip/npm/golang_mods/apt/custom_install_cmd/playwright/oracle/前端预设
+#   等附加运行环境参数（默认留空 = 与既有镜像内容一致）。
 #   构建期把 home 设为 /opt/build-home，并在 /opt/build-home/.dsh 里完成 web
 #   profile 的官方模板初始化与插件安装，作为运行时复制到持久化卷的「基准副本」。
 #
@@ -23,6 +29,21 @@ ARG NODE_VERSION=26.15.1
 ARG GO_VERSION=1.27.5
 ARG PNPM_VERSION=12.31.0
 ARG DOCKER_CLI_VERSION=29.10.2
+
+# ---- 附加运行环境（Build DevContainer 同款参数；全部由 workflow 传入）--------
+# ENABLE_GO=false（target_codec 不含 golang）时跳过 Go 安装；其余包类参数
+# 留空时对应安装层自动跳过，默认与既有镜像内容一致。
+ARG TARGET_CODEC="python3.13 + golang1.27 + node26(npm+pnpm+npx)"
+ARG ENABLE_GO=true
+ARG PIP_PACKAGES=
+ARG NPM_PACKAGES=
+ARG GOLANG_MODS=
+ARG APT_PACKAGES=
+ARG CUSTOM_INSTALL_CMD=
+ARG ENABLE_PLAYWRIGHT=false
+ARG ENABLE_ORACLE_INSTANTCLIENT=none
+ARG ENABLE_FE_FRAMEWORK=none
+ARG FE_GLOBAL_PACKAGES=
 
 # 下载源：内网或访问官方源困难时可用 --build-arg 换镜像站；仓库内保留官方地址
 ARG NODE_DIST_MIRROR=https://nodejs.org/dist
@@ -80,18 +101,22 @@ RUN set -eux; \
     rm -f /tmp/node.tar.xz; \
     /usr/local/node/bin/node -v
 
-# ---- Go（官方 tarball，按 TARGETARCH 选择包名并校验 SHA256）-----------------
+# ---- Go（官方 tarball，按 TARGETARCH 选择包名并校验 SHA256；ENABLE_GO=false 跳过）-
 RUN set -eux; \
-    case "${TARGETARCH}" in \
-      amd64) GO_SHA="${GO_SHA256_AMD64}" ;; \
-      arm64) GO_SHA="${GO_SHA256_ARM64}" ;; \
-      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 30 "${GO_DL_MIRROR}/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz" -o /tmp/go.tar.gz; \
-    echo "${GO_SHA}  /tmp/go.tar.gz" | sha256sum -c -; \
-    tar -C /usr/local -xzf /tmp/go.tar.gz; \
-    rm -f /tmp/go.tar.gz; \
-    /usr/local/go/bin/go version
+    if [ "${ENABLE_GO}" != "true" ]; then \
+      echo "SKIP: target_codec=${TARGET_CODEC} 不含 golang，跳过 Go 安装"; \
+    else \
+      case "${TARGETARCH}" in \
+        amd64) GO_SHA="${GO_SHA256_AMD64}" ;; \
+        arm64) GO_SHA="${GO_SHA256_ARM64}" ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 30 "${GO_DL_MIRROR}/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz" -o /tmp/go.tar.gz; \
+      echo "${GO_SHA}  /tmp/go.tar.gz" | sha256sum -c -; \
+      tar -C /usr/local -xzf /tmp/go.tar.gz; \
+      rm -f /tmp/go.tar.gz; \
+      /usr/local/go/bin/go version; \
+    fi
 
 # ---- Docker CLI（仅客户端静态二进制，不含守护进程）--------------------------
 RUN set -eux; \
@@ -108,8 +133,12 @@ RUN set -eux; \
 
 # /opt/custom/bin 由 ./volumes/opt 挂载提供（持久化自定义工具目录），前置进镜像默认 PATH，
 # 使 PID 1、dsh 子进程以及 docker exec 的非交互/交互 shell 都能直接找到其中的工具。
-ENV PATH=/opt/custom/bin:/usr/local/node/bin:/usr/local/go/bin:${PATH} \
-    GOTOOLCHAIN=local
+# /go 为 Go 模块缓存（GOPATH）与 go install 产物目录：构建期预下载的 modules 与
+# 用户 go install 的二进制都落在这里（GOCACHE 指到 /tmp，容器内任意用户可写）。
+ENV PATH=/opt/custom/bin:/usr/local/node/bin:/usr/local/go/bin:/go/bin:${PATH} \
+    GOTOOLCHAIN=local \
+    GOPATH=/go \
+    GOCACHE=/tmp/go-build
 
 # ---- pnpm（dsh plugin 是 pnpm 转发器，PATH 上必须有 pnpm）-------------------
 RUN npm install -g "pnpm@${PNPM_VERSION}" --no-audit --no-fund \
@@ -198,14 +227,154 @@ RUN set -eux; \
       || { echo '预检失败：web-startup 未被禁用（鉴权补丁未生效）' >&2; exit 1; }; \
     echo '构建期预检通过'
 
+# =============================================================================
+# 附加运行环境（Build DevContainer 同款参数；各块仅在对应输入非空 / 开启时执行）
+# =============================================================================
+
+# ---- APT 附加包（APT_PACKAGES，空格分隔；validate-inputs.sh 已校验包名字符集）-
+RUN set -eux; \
+    if [ -n "${APT_PACKAGES}" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends ${APT_PACKAGES}; \
+      apt-get clean; \
+      rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
+    fi
+
+# ---- Go modules 预下载（GOLANG_MODS，$ 分隔需转空格传入）----------------------
+# 在临时模块里 go get + go mod download，模块缓存写入 /go/pkg/mod（GOPATH=/go）；
+# 容器内 go build / go run 可直接命中缓存，离线可用。需 target_codec 含 golang。
+RUN set -eux; \
+    if [ -n "${GOLANG_MODS}" ]; then \
+      mkdir -p /tmp/gomod-preload; \
+      cd /tmp/gomod-preload; \
+      go mod init dsh-web.local/preload; \
+      go get ${GOLANG_MODS}; \
+      go mod download all; \
+      chmod -R a+rwX /go/pkg/mod; \
+      cd /; \
+      rm -rf /tmp/gomod-preload; \
+    fi
+
+# ---- pip 附加包（PIP_PACKAGES；逐个带双引号传入，经 eval 安装）----------------
+# >= 等版本比较符不加引号会被 shell 当成重定向；validate-inputs.sh 已校验
+# 字符集（无 $ ` " 空白等元字符）。需 target_codec 含 python3.13（有 pip）。
+RUN set -eux; \
+    if [ -n "${PIP_PACKAGES}" ]; then \
+      eval "pip install --no-compile ${PIP_PACKAGES}"; \
+    fi
+
+# ---- Oracle Instant Client 19（enable_oracle_instantclient；需 python3.13）----
+# runtime_deps_only：只装 libaio1/libnsl2 运行库 + oracledb pip 包并配置环境
+# 变量，客户端由使用者在宿主机提供并经 compose 卷只读挂载到
+# /opt/oracle/instantclient19（可用 ORACLE_CLIENT_DIR 覆盖宿主机目录）；
+# full：构建期从 Oracle 官方直链下载 Basic 包解压进镜像（客户端随镜像分发）。
+# libaio1 仅存在于 bookworm（trixie 已更名 libaio1t64），本镜像基础层固定
+# bookworm 系，天然规避该坑；下载解压工具在 full 模式同一 RUN 层内装完即删。
+RUN set -eux; \
+    if [ "${ENABLE_ORACLE_INSTANTCLIENT}" != "none" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends libaio1 libnsl2; \
+      if ! pip show oracledb >/dev/null 2>&1; then \
+        pip install --no-compile "oracledb==2.5.1"; \
+      fi; \
+      apt-get clean; \
+      rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
+    fi
+RUN set -eux; \
+    if [ "${ENABLE_ORACLE_INSTANTCLIENT}" = "full" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends wget unzip; \
+      case "${TARGETARCH}" in \
+        amd64) IC_URL="https://download.oracle.com/otn_software/linux/instantclient/1919000/instantclient-basic-linux.x64-19.19.0.0.0dbru.zip" ;; \
+        arm64) IC_URL="https://download.oracle.com/otn_software/linux/instantclient/1919000/instantclient-basic-linux.arm64-19.19.0.0.0dbru.zip" ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+      esac; \
+      wget -q --timeout=60 "${IC_URL}" -O /tmp/instantclient.zip; \
+      unzip -q /tmp/instantclient.zip -d /tmp/instantclient; \
+      mkdir -p /opt/oracle/instantclient19; \
+      cp -a /tmp/instantclient/instantclient_19_19/. /opt/oracle/instantclient19/; \
+      rm -rf /tmp/instantclient /tmp/instantclient.zip; \
+      ls /opt/oracle/instantclient19/libclntsh.so.19.1; \
+      python3 -c "import sys; d=open('/opt/oracle/instantclient19/libclntsh.so.19.1','rb').read(20); exp={'amd64':62,'arm64':183}[sys.argv[1]]; assert int.from_bytes(d[18:20],'little')==exp, 'Instant Client ELF arch mismatch'" "${TARGETARCH}"; \
+      apt-get purge -y --auto-remove wget unzip; \
+      apt-get clean; \
+      rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
+    fi
+ENV ORACLE_HOME=/opt/oracle/instantclient19 \
+    LD_LIBRARY_PATH=/opt/oracle/instantclient19 \
+    TNS_ADMIN=/workspace \
+    PATH=/opt/oracle/instantclient19:${PATH}
+
+# ---- Playwright（enable_playwright=true；需 python3.13）----------------------
+# pip 包安装 + chromium 浏览器下载（--with-deps 含系统依赖）。浏览器固定到
+# /opt/ms-playwright：不落在 $HOME/.cache，dsh 用户（uid 1000）与任意 exec 用户
+# 都能直接使用；libatomic1 必须先装（playwright CLI 自带的 node 驱动依赖它）。
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN set -eux; \
+    if [ "${ENABLE_PLAYWRIGHT}" = "true" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends libatomic1; \
+      # 用户已在 pip_packages 中固定 playwright 版本时以其声明为准，不重复安装
+      if ! pip show playwright >/dev/null 2>&1; then \
+        pip install --no-compile playwright; \
+      fi; \
+      playwright install --with-deps chromium; \
+      chmod -R a+rX /opt/ms-playwright; \
+      apt-get clean; \
+      rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
+    fi
+
+# ---- npm 附加全局包（NPM_PACKAGES；Node.js 恒装，无 target_codec 前提）--------
+RUN set -eux; \
+    if [ -n "${NPM_PACKAGES}" ]; then \
+      npm install -g --no-audit --no-fund ${NPM_PACKAGES}; \
+      npm cache clean --force; \
+    fi
+
+# ---- 前端预设（enable_fe_framework=vue/react；仅依赖，不装项目模板）-----------
+# 全局安装 Vue / React 工具链 CLI（清单由 workflow 传入 FE_GLOBAL_PACKAGES）。
+# JS 版 @playwright/test 与 pip 版 playwright（enable_playwright 时）共存策略：
+# 版本对齐（同版本号浏览器 revision 一致，共用 /opt/ms-playwright 同一份
+# chromium）+ bin 让位（pip 版 CLI 改名 playwright-py，避免 npm EEXIST）。
+# vite-plus 默认会接管 Node 版本与包管理器管理（可能联网下载 Node）；容器内
+# Node 已固定，按官方文档用环境变量关闭托管模式，运行期保持离线。
+ENV VP_NODE_MANAGER=no \
+    VP_PM_MANAGER=no
+RUN set -eux; \
+    if [ -n "${FE_GLOBAL_PACKAGES}" ]; then \
+      PW_SPEC="@playwright/test"; \
+      if python3 -m pip show playwright >/dev/null 2>&1; then \
+        PW_VERSION="$(python3 -m pip show playwright | awk '/^Version/{print $2}')"; \
+        if npm view "@playwright/test@${PW_VERSION}" version >/dev/null 2>&1; then \
+          PW_SPEC="@playwright/test@${PW_VERSION}"; \
+        else \
+          echo "WARN: npm registry 无 @playwright/test@${PW_VERSION}，回退 latest"; \
+        fi; \
+      fi; \
+      if [ -e /usr/local/bin/playwright ] && [ ! -L /usr/local/bin/playwright ]; then \
+        mv /usr/local/bin/playwright /usr/local/bin/playwright-py; \
+      fi; \
+      npm install -g --no-audit --no-fund ${FE_GLOBAL_PACKAGES} ${PW_SPEC}; \
+      npm cache clean --force; \
+      npm ls -g --depth=0 vite-plus; \
+    fi
+
+# ---- 自定义安装命令（CUSTOM_INSTALL_CMD；最后执行，可依赖以上所有组件）-------
+RUN set -eux; \
+    if [ -n "${CUSTOM_INSTALL_CMD}" ]; then \
+      eval "${CUSTOM_INSTALL_CMD}"; \
+    fi
+
 # ---- 构建信息、同步标记与镜像标签 -------------------------------------------
 # 同步标记同时包含 dsh 版本、插件列表、Node 主版本：前两者变化时运行时重新同步插件，
 # Node 主版本变化时原生模块需要重装，同样触发同步
 RUN set -eux; \
     DSH_RESOLVED="$(dsh --version | tr -d '[:space:]')"; \
     NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"; \
-    GO_VER="$(go version | awk '{print $3}')"; \
-    PY_VER="$(python3 --version | awk '{print $2}')"; \
+    GO_VER=""; \
+    if [ "${ENABLE_GO}" = "true" ]; then GO_VER="$(go version | awk '{print $3}')"; fi; \
+    PY_VER=""; \
+    if command -v python3 >/dev/null 2>&1; then PY_VER="$(python3 --version | awk '{print $2}')"; fi; \
     INSTALLED_DSH="${DSH_VERSION:-$DSH_RESOLVED}"; \
     BUILTIN_PLUGINS="dsh-better-sidebar@${SIDEBAR_VERSION},dsh-web-startup-auth@${AUTH_PLUGIN_VERSION}"; \
     ALL_PLUGINS="${BUILTIN_PLUGINS}"; \
@@ -220,9 +389,10 @@ RUN set -eux; \
       --arg nodeVersion "$(node -v)" \
       --arg goVersion "${GO_VER}" \
       --arg pythonVersion "${PY_VER}" \
+      --arg targetCodec "${TARGET_CODEC}" \
       --arg arch "${TARGETARCH}" \
       --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      '{dshVersion:$dshVersion, dshRequestedVersion:$dshRequestedVersion, builtinPlugins:{ "dsh-better-sidebar":$sidebarVersion, "dsh-web-startup-auth":$authPluginVersion }, extraPluginsSpec:$extraPlugins, nodeVersion:$nodeVersion, goVersion:$goVersion, pythonVersion:$pythonVersion, arch:$arch, builtAt:$builtAt}' \
+      '{dshVersion:$dshVersion, dshRequestedVersion:$dshRequestedVersion, builtinPlugins:{ "dsh-better-sidebar":$sidebarVersion, "dsh-web-startup-auth":$authPluginVersion }, extraPluginsSpec:$extraPlugins, nodeVersion:$nodeVersion, goVersion:$goVersion, pythonVersion:$pythonVersion, targetCodec:$targetCodec, arch:$arch, builtAt:$builtAt}' \
       > /opt/dsh-image/build-info.json; \
     cat /opt/dsh-image/build-info.json
 
@@ -250,6 +420,7 @@ EXPOSE 3080
 LABEL org.opencontainers.image.title="dsh-web" \
       org.opencontainers.image.description="DeepSeek Harness Web (dsh web) with login auth, preinstalled Node/Go/Python toolchain and offline-ready plugins" \
       dsh.version="${DSH_LABEL_VERSION}" \
+      dsh.target-codec="${TARGET_CODEC}" \
       dsh.plugins="dsh-better-sidebar@${SIDEBAR_VERSION},dsh-web-startup-auth@${AUTH_PLUGIN_VERSION}"
 
 # 容器以 root 启动 entrypoint 完成初始化，再降权到 dsh 用户运行 dsh（见 entrypoint.sh）

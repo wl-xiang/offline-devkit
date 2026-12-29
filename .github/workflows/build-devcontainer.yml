@@ -12,19 +12,19 @@ on:
           - 'linux-amd64'
           - 'linux-arm64'
       target_codec:
-        description: 'Preinstalled language runtimes (python3.13 / golang1.26 / golang1.20 / node24 with npm+pnpm+npx; none = no runtime, node = Node.js 24 only)'
+        description: 'Preinstalled language runtimes (python3.13 / golang1.27 / golang1.20 / node26 with npm+pnpm+npx; none = no runtime, node26 = Node.js 26 only)'
         type: choice
         required: true
         default: 'python3.13'
         options:
           - 'python3.13'
-          - 'python3.13 + node24(npm+pnpm+npx)'
-          - 'golang1.26'
-          - 'golang1.26 + node24(npm+pnpm+npx)'
-          - 'python3.13 + golang1.26'
-          - 'python3.13 + golang1.26 + node24(npm+pnpm+npx)'
+          - 'python3.13 + node26(npm+pnpm+npx)'
+          - 'golang1.27'
+          - 'golang1.27 + node26(npm+pnpm+npx)'
+          - 'python3.13 + golang1.27'
+          - 'python3.13 + golang1.27 + node26(npm+pnpm+npx)'
           - 'none'
-          - 'node'
+          - 'node26'
           - 'golang1.20'
           - 'python3.13 + golang1.20'
       source_layout:
@@ -75,12 +75,12 @@ on:
         required: false
         default: ''
       npm_packages:
-        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node24 / node). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
+        description: 'npm packages installed globally at build time, separated by $ (e.g. vite$webpack$webpack-cli$vue$react). Requires a Node.js target_codec (node26). Offline npm tarballs (Npm Download artifact) are mounted from docker/deps/packages by default; override the host folder at runtime with NPM_PACKAGES_DIR.'
         type: string
         required: false
         default: ''
       css_framework_install:
-        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node24 / node). See repo docs for details.'
+        description: 'Preinstall a CSS framework (latest version): bootstrap / tailwind, each via pack_in_artifact (offline tgz shipped in the bundle, extracted to <project root>/src/vendor/) or install_via_npm (npm global install in the image, requires a Node.js target_codec: node26). See repo docs for details.'
         type: choice
         required: true
         default: 'none'
@@ -91,7 +91,7 @@ on:
           - 'tailwind_pack_in_artifact'
           - 'tailwind_install_via_npm'
       enable_fe_framework:
-        description: 'Frontend preset: none = install nothing; vue = auto-enable Node.js 24 (npm+pnpm+npx) and preinstall the full Vue 3 + TypeScript + Vite Plus stack (Element Plus, Pinia, Router, VueUse, Tailwind v4, Reka UI/shadcn-vue, TipTap, Playwright, etc.); react = same but preinstall the full React 19 + TypeScript + Vite Plus stack (shadcn/ui nova + Base UI, React Router 7, Zustand, TanStack Query, Tailwind v4, dnd-kit, TipTap, Playwright, etc.). Both are installed in the DEV image only; the prod image stays backend-only and the static dist is served by nginx. Selecting vue/react auto-builds the dev image when image_mode=prod-only.'
+        description: 'Frontend preset: none = install nothing; vue = auto-enable Node.js 26 (npm+pnpm+npx) and preinstall the full Vue 3 + TypeScript + Vite Plus stack (Element Plus, Pinia, Router, VueUse, Tailwind v4, Reka UI/shadcn-vue, TipTap, Playwright, etc.); react = same but preinstall the full React 19 + TypeScript + Vite Plus stack (shadcn/ui nova + Base UI, React Router 7, Zustand, TanStack Query, Tailwind v4, dnd-kit, TipTap, Playwright, etc.). Both are installed in the DEV image only; the prod image stays backend-only and the static dist is served by nginx. Selecting vue/react auto-builds the dev image when image_mode=prod-only.'
         type: choice
         required: true
         default: 'none'
@@ -190,10 +190,10 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           TARGET_CODEC: ${{ inputs.target_codec }}
           # glibc / pip 源 / Node 版本固定，不再暴露为 workflow 输入
-          # （Go 版本由 target_codec 决定：golang1.20 / golang1.26）
+          # （Go 版本由 target_codec 决定：golang1.20 / golang1.27）
           GLIBC_VERSION: '2.28'
           PIP_MIRROR: 'pypi.org'
-          NODE_VERSION: '24'
+          NODE_VERSION: '26'
           PIP_PACKAGES: ${{ inputs.pip_packages }}
           GOLANG_MODS: ${{ inputs.golang_mods }}
           APT_PACKAGES: ${{ inputs.apt_packages }}
@@ -854,10 +854,10 @@ jobs:
             grep -q 'COPY --from=node' /tmp/Dockerfile \
               || { echo "::error::Dockerfile 缺少 Node.js 安装层"; exit 1; }
             # 官方 node 镜像 tag 顺序为 <version>-bookworm-slim（非 python 的 slim-bookworm）
-            grep -q 'node:24-bookworm-slim AS node' /tmp/Dockerfile \
-              || { echo "::error::Dockerfile Node.js 基础镜像应为 node:24-bookworm-slim"; exit 1; }
-            if grep -q 'node:24-slim-bookworm' /tmp/Dockerfile; then
-              echo "::error::Dockerfile 使用了不存在的 node:24-slim-bookworm tag"
+            grep -q 'node:26-bookworm-slim AS node' /tmp/Dockerfile \
+              || { echo "::error::Dockerfile Node.js 基础镜像应为 node:26-bookworm-slim"; exit 1; }
+            if grep -q 'node:26-slim-bookworm' /tmp/Dockerfile; then
+              echo "::error::Dockerfile 使用了不存在的 node:26-slim-bookworm tag"
               exit 1
             fi
             grep -q 'NPM_PACKAGES_DIR:-' /tmp/compose.tpl \

@@ -3,7 +3,7 @@
 本子目录提供一套完整方案：用 GitHub Actions（`.github/workflows/build-dsh-web.yml`）构建「预装登录鉴权、Node / Go / Python 工具链与常用插件的 DeepSeek Harness（dsh）Web 镜像」，并配合 `docker-compose.yml` 在 Linux AMD64 / ARM64 内网服务器上部署。支持推送 GHCR 与导出离线镜像包（纯离线环境导入）两种产出方式。
 
 - 需求设计文档原稿的外部参考：见 `docs/dsh-web-docker-plan.md`（项目执行计划书 v1.0）
-- 镜像内容：`python:3.13-slim-bookworm` 基础镜像 + Node.js 26 + Go 1.27 + pnpm + Docker CLI（仅客户端）+ `@deepseek-ai/dsh` + 内置插件 `dsh-better-sidebar`、`dsh-web-startup-auth` + 可选额外插件
+- 镜像内容：`python:3.13-slim-bookworm` 基础镜像（target_codec 不含 python3.13 时为 `debian:bookworm-slim`）+ Node.js 26（恒装，dsh 运行必需）+ 可选 Go 1.27 / Python 3.13（由 `target_codec` 决定）+ pnpm + Docker CLI（仅客户端）+ `@deepseek-ai/dsh` + 内置插件 `dsh-better-sidebar`、`dsh-web-startup-auth` + 可选额外插件，另支持 pip / npm / Go modules / APT 附加包、Playwright、Oracle Instant Client 与前端工具链预设等附加运行环境（与 Build DevContainer 同款参数）
 - 运行时：非 root（uid/gid 1000 的 `dsh` 用户）运行 `dsh web --host 0.0.0.0 --port 3080`；数据目录 `/data`（`HOME=/data/home`、`DSH_HOME=/data/home/.dsh`）与工作区 `/workspace` 通过绑定挂载持久化到 compose 同级 `./volumes/`
 
 ## 目录结构
@@ -91,7 +91,7 @@ docker compose logs -f
 > ⚠️ **注册完成前，任何能访问该地址的人都可以注册为管理员。** 首次启动后请先在本机完成注册，再把地址发给其他用户；注册成功后注册入口自动关闭，再次注册会被拒绝。
 > 可用 `curl http://127.0.0.1:3080/api/auth/status` 确认（`registered: true` 表示已注册）。
 
-登录后的使用步骤：在设置中配置模型 API Key → 在 `/workspace` 中新建项目 → 工具链（`node -v`、`go version`、`python3 --version`）已开箱可用。
+登录后的使用步骤：在设置中配置模型 API Key → 在 `/workspace` 中新建项目 → 工具链已开箱可用（Node.js 恒装；Go / Python 是否预装取决于构建时的 `target_codec`，默认组合 `python3.13 + golang1.27 + node26(npm+pnpm+npx)` 全部预装）。
 
 ---
 
@@ -116,6 +116,15 @@ docker compose logs -f
 | `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
 | `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
 | `platforms` | choice | 是 | `linux/amd64` | 下拉单选：`linux/amd64`（仅 AMD64）、`linux/arm64`（仅 ARM64）或 `linux/amd64,linux/arm64`（双平台选项，由 `validate-inputs.sh` 按逗号切分展开为两个平台矩阵） |
+| `target_codec` | choice | 是 | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合（与 Build DevContainer 同款 10 个选项）。**dsh-web 沿用镜像固定版本**：`python3.13` = Python 3.13、`node26` = Node.js 26（dsh 运行必需，实际恒装）、`golang1.27` / `golang1.20` = Go 1.27.5；`none` / `node26` 均为精简为仅 Node 工具链（不装 Python / Go，基础镜像换为 `debian:bookworm-slim`）。默认值与既有镜像内容一致 |
+| `pip_packages` | string | 否 | 空 | pip 附加包，`$` 分隔（如 `numpy$pandas>=2.0`；可带 `==`/`>=` 等版本说明符）。需要 `target_codec` 含 python3.13 |
+| `npm_packages` | string | 否 | 空 | npm 附加全局包，`$` 分隔（如 `vite$webpack$webpack-cli`）。Node.js 恒装，无需其他前提 |
+| `golang_mods` | string | 否 | 空 | 预下载进镜像模块缓存的 Go modules，`$` 分隔（如 `github.com/gin-gonic/gin@v1.10.0`），构建期 `go get` + `go mod download` 写入 `/go/pkg/mod`，容器内离线可用。需要 `target_codec` 含 golang |
+| `apt_packages` | string | 否 | 空 | APT 附加包，空格分隔（如 `git vim curl`） |
+| `custom_install_cmd` | string | 否 | 空 | 镜像内自定义安装命令（如 `curl https://xxx/install.sh | bash`），在全部附加组件安装完成后执行；不能包含换行符 |
+| `enable_playwright` | boolean | 是 | `false` | 预装 Playwright（pip）+ chromium 浏览器（浏览器位于 `/opt/ms-playwright`）。需要 `target_codec` 含 python3.13 |
+| `enable_oracle_instantclient` | choice | 是 | `none` | Oracle Instant Client 19 模式：`none` 不安装；`runtime_deps_only` 只装运行库（libaio1/libnsl2）+ `oracledb` pip 包 + 环境变量，客户端由使用者在宿主机提供并经 compose 卷只读挂载到 `/opt/oracle/instantclient19`；`full` 构建期从 Oracle 官方直链下载客户端完整装进镜像。需要 `target_codec` 含 python3.13 |
+| `enable_fe_framework` | choice | 是 | `none` | 前端工具链预设（仅依赖，不装项目模板）：`vue` = 预装 Vue 工具链 CLI（vite-plus / vue-tsc / shadcn-vue / tailwindcss 等）；`react` = 预装 React 工具链 CLI（vite-plus / shadcn / tailwindcss 等）；两者都会追加 `@playwright/test`（enable_playwright 时与 pip 版 playwright 对齐同一版本并共用 chromium）。Node.js 恒装，无需其他前提 |
 
 > Actions 的 `choice` 不支持多选，因此双平台用单个逗号分隔选项 `linux/amd64,linux/arm64` 表达；由标签触发时 `inputs` 为空，工作流已为每个参数写明回退默认值。
 
@@ -222,8 +231,10 @@ docker compose logs -f
 
 | 构建参数 | 默认值 | 说明 |
 |---|---|---|
-| `BASE_IMAGE` | `python:3.13-slim-bookworm` | 基础镜像（本地访问 Docker Hub 困难时可传镜像站地址） |
-| `NODE_VERSION` | `26.15.1` | Node 官方二进制包版本（dsh 要求 ≥ 26.13.1 或 ^24.22.3） |
+| `BASE_IMAGE` | `python:3.13-slim-bookworm` | 基础镜像（本地访问 Docker Hub 困难时可传镜像站地址；workflow 按 `target_codec` 是否含 python3.13 传 `python:3.13-slim-bookworm` 或 `debian:bookworm-slim`） |
+| `TARGET_CODEC` | `python3.13 + golang1.27 + node26(npm+pnpm+npx)` | 预装语言运行时组合（写入 `build-info.json` 的 `targetCodec` 与镜像标签 `dsh.target-codec`；由 workflow 按 `target_codec` 输入传入） |
+| `ENABLE_GO` | `true` | 是否安装 Go（`target_codec` 不含 golang 时为 `false`，跳过 Go tarball 安装） |
+| `NODE_VERSION` | `26.15.1` | Node 官方二进制包版本（dsh 要求 ≥ 26.13.1 或 ^24.22.3；恒装，dsh 运行必需） |
 | `GO_VERSION` | `1.27.5` | Go 官方二进制包版本 |
 | `PNPM_VERSION` | `12.31.0` | `dsh plugin` 的依赖 |
 | `DOCKER_CLI_VERSION` | `29.10.2` | Docker CLI 静态包版本（仅客户端） |
@@ -239,8 +250,17 @@ docker compose logs -f
 | `ALLOW_AUTH_VERSION_EXEMPTION` | `false` | `true` 时先执行 `dsh plugin --profile web allow-version <auth>@<版本> --dsh-version <dsh版本> --accept-risk` 再安装 auth 插件（仅 workflow 对未原生声明适配的组合显式开启） |
 | `DSH_EXTRA_PLUGINS` | 空 | 英文逗号分隔的额外插件规格（仅作为环境变量由 `install-plugins.sh` 读取，不拼进 shell 命令） |
 | `PLUGIN_INSTALL_TIMEOUT` | `900` | 单个额外插件安装超时秒数 |
+| `PIP_PACKAGES` | 空 | pip 附加包（workflow 由 `pip_packages` 输入转换：`$` 分隔转空格并逐个加双引号，Dockerfile 经 `eval` 安装；需 python3.13） |
+| `NPM_PACKAGES` | 空 | npm 附加全局包（`$` 分隔转空格，构建期 `npm install -g`） |
+| `GOLANG_MODS` | 空 | 预下载的 Go modules（`$` 分隔转空格，写入 `/go/pkg/mod`；需 golang） |
+| `APT_PACKAGES` | 空 | APT 附加包（空格分隔） |
+| `CUSTOM_INSTALL_CMD` | 空 | 镜像内自定义安装命令（最后执行） |
+| `ENABLE_PLAYWRIGHT` | `false` | `true` 时安装 playwright pip 包 + chromium（`/opt/ms-playwright`；用户已在 `PIP_PACKAGES` 固定 playwright 版本时以其为准） |
+| `ENABLE_ORACLE_INSTANTCLIENT` | `none` | Oracle Instant Client 模式（`none` / `runtime_deps_only` / `full`；需 python3.13） |
+| `ENABLE_FE_FRAMEWORK` | `none` | 前端工具链预设（`none` / `vue` / `react`；仅依赖不装项目模板） |
+| `FE_GLOBAL_PACKAGES` | 空 | 前端预设的全局 CLI 清单（workflow 由 `enable_fe_framework` 映射，`vue`/`react` 各自对应 vite-plus 等固定清单 + 对齐版本的 `@playwright/test`） |
 
-镜像内信息文件：`/opt/dsh-image/build-info.json`（dsh/node/go/python 版本、内置插件版本、额外插件规格、架构、构建时间）、`/opt/dsh-image/golden-sync-stamp`（同步标记：dsh 版本、Node 主版本、插件列表）；自定义镜像标签 `dsh.version`、`dsh.plugins`，OCI 标签 `org.opencontainers.image.*`（title/description/source/revision）。
+镜像内信息文件：`/opt/dsh-image/build-info.json`（dsh/node/go/python 版本——go/python 为可选组件、未预装时记空字符串、内置插件版本、额外插件规格、target_codec、架构、构建时间）、`/opt/dsh-image/golden-sync-stamp`（同步标记：dsh 版本、Node 主版本、插件列表）；自定义镜像标签 `dsh.version`、`dsh.target-codec`、`dsh.plugins`，OCI 标签 `org.opencontainers.image.*`（title/description/source/revision）。
 
 apt 已安装的常用工具：`ca-certificates curl wget git openssh-client unzip zip bzip2 xz-utils jq tzdata build-essential pkg-config gosu tini passwd less procps vim-tiny nano file rsync lsof tree iproute2`（另有 `tini`、`gosu`、`bash`）。
 

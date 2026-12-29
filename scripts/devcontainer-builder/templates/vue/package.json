@@ -39,7 +39,7 @@
     "@playwright/test": "latest",
     "@tailwindcss/cli": "^4.0.0",
     "@tailwindcss/vite": "^4.0.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.0.0",
     "@vitejs/plugin-vue": "latest",
     "@vue/test-utils": "latest",
     "jsdom": "latest",
