@@ -18,13 +18,14 @@ on:
   workflow_dispatch:
     inputs:
       dsh_version:
-        description: 'dsh 版本（0.4.0-rc.1 自动联动 sidebar 0.37.0 并对 auth 0.2.2 启用 allow-version 豁免实测；latest = 预检解析 npm latest）'
+        description: 'dsh 版本（0.4.0-rc.1 / 0.4.0-rc.2 自动联动 sidebar 0.37.0 并对 auth 0.2.2 启用 allow-version 豁免实测；latest = 预检解析 npm latest）'
         type: choice
         required: true
         default: '0.3.0-rc.5'
         options:
           - '0.3.0-rc.5'
           - '0.4.0-rc.1'
+          - '0.4.0-rc.2'
           - latest
       dsh_extra_plugins:
         description: '额外插件（英文逗号分隔的 npm 规格，如 pkg-a@1.0.0,pkg-b@latest；可留空）'
@@ -277,6 +278,60 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 生成 workflow 参数文件
+        id: params
+        env:
+          OUT_FILE: dist/workflow-params.json
+          PARAMS_EVENT_NAME: ${{ github.event_name }}
+          PARAMS_REPOSITORY: ${{ github.repository }}
+          PARAMS_REF: ${{ github.ref }}
+          PARAMS_REF_TYPE: ${{ github.ref_type }}
+          PARAMS_SHA: ${{ github.sha }}
+          PARAMS_RUN_ID: ${{ github.run_id }}
+          PARAMS_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PARAMS_ACTOR: ${{ github.actor }}
+          PARAMS_RAW_INPUTS_JSON: ${{ toJSON(inputs) }}
+          PARAMS_DSH_VERSION: ${{ steps.validate.outputs.dsh_version }}
+          PARAMS_DSH_EXTRA_PLUGINS: ${{ steps.validate.outputs.extra_plugins }}
+          PARAMS_RELEASE_TYPE: ${{ steps.validate.outputs.release_type }}
+          PARAMS_PLATFORMS: ${{ steps.validate.outputs.platforms }}
+          PARAMS_TARGET_CODEC: ${{ steps.validate.outputs.target_codec }}
+          PARAMS_PIP_PACKAGES: ${{ steps.validate.outputs.pip_packages }}
+          PARAMS_NPM_PACKAGES: ${{ steps.validate.outputs.npm_packages }}
+          PARAMS_GOLANG_MODS: ${{ steps.validate.outputs.golang_mods }}
+          PARAMS_APT_PACKAGES: ${{ steps.validate.outputs.apt_packages }}
+          PARAMS_CUSTOM_INSTALL_CMD: ${{ steps.validate.outputs.custom_install_cmd }}
+          PARAMS_ENABLE_PLAYWRIGHT: ${{ steps.validate.outputs.enable_playwright }}
+          PARAMS_ENABLE_ORACLE_INSTANTCLIENT: ${{ steps.validate.outputs.enable_oracle_instantclient }}
+          PARAMS_ENABLE_FE_FRAMEWORK: ${{ steps.validate.outputs.enable_fe_framework }}
+          PARAMS_DSH_DEFAULT_VERSION: ${{ steps.validate.outputs.dsh_default_version }}
+          PARAMS_RESOLVED_VERSION: ${{ steps.precheck.outputs.resolved_version }}
+          PARAMS_SIDEBAR_VERSION: ${{ steps.precheck.outputs.sidebar_version }}
+          PARAMS_AUTH_PLUGIN_VERSION: ${{ steps.precheck.outputs.auth_plugin_version }}
+          PARAMS_ALLOW_AUTH_VERSION_EXEMPTION: ${{ steps.precheck.outputs.allow_auth_version_exemption }}
+          PARAMS_PLUGINS_LABEL: ${{ steps.precheck.outputs.plugins_label }}
+          PARAMS_PYTHON_ENABLED: ${{ steps.validate.outputs.python_enabled }}
+          PARAMS_GO_ENABLED: ${{ steps.validate.outputs.go_enabled }}
+          PARAMS_BASE_IMAGE: ${{ steps.validate.outputs.base_image }}
+          PARAMS_ARCHS: ${{ steps.validate.outputs.archs }}
+          PARAMS_FE_GLOBAL_PACKAGES: ${{ steps.validate.outputs.fe_global_packages }}
+          PARAMS_IMAGE_NAME: ${{ steps.validate.outputs.image_name }}
+          PARAMS_DATE: ${{ steps.validate.outputs.date }}
+          PARAMS_SHORT_SHA: ${{ steps.validate.outputs.short_sha }}
+          PARAMS_GIT_TAG: ${{ steps.validate.outputs.git_tag }}
+        run: |
+          bash scripts/dsh-web-builder/scripts/write-workflow-params.sh
+          echo "artifact_name=dsh-web-workflow-params-${{ steps.validate.outputs.date }}-dsh${{ steps.precheck.outputs.resolved_version }}" >> "$GITHUB_OUTPUT"
+
+      - name: 上传 workflow 参数文件（ghcr 模式）
+        if: steps.validate.outputs.release_type != 'artifact'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.params.outputs.artifact_name }}
+          path: dist/workflow-params.json
+          retention-days: 14
+          if-no-files-found: error
+
   # ---------------------------------------------------------------------------
   # 2. 每平台各自在原生运行机上构建 → 冒烟测试 → 推送单架构标签 / 导出离线包
   # ---------------------------------------------------------------------------
@@ -375,6 +430,49 @@ jobs:
         run: bash scripts/dsh-web-builder/scripts/push-arch-tag.sh
 
       # ---- artifact：导出离线镜像包并上传为 Actions 构件 --------------------
+      - name: 生成 workflow 参数文件（artifact 模式，随包上传）
+        if: success() && needs.prepare.outputs.release_type == 'artifact'
+        env:
+          OUT_FILE: ${{ runner.temp }}/workflow-params.json
+          PARAMS_EVENT_NAME: ${{ github.event_name }}
+          PARAMS_REPOSITORY: ${{ github.repository }}
+          PARAMS_REF: ${{ github.ref }}
+          PARAMS_REF_TYPE: ${{ github.ref_type }}
+          PARAMS_SHA: ${{ github.sha }}
+          PARAMS_RUN_ID: ${{ github.run_id }}
+          PARAMS_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PARAMS_ACTOR: ${{ github.actor }}
+          PARAMS_RAW_INPUTS_JSON: ${{ toJSON(inputs) }}
+          PARAMS_DSH_VERSION: ${{ needs.prepare.outputs.dsh_version }}
+          PARAMS_DSH_EXTRA_PLUGINS: ${{ needs.prepare.outputs.extra_plugins }}
+          PARAMS_RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+          PARAMS_PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+          PARAMS_TARGET_CODEC: ${{ needs.prepare.outputs.target_codec }}
+          PARAMS_PIP_PACKAGES: ${{ needs.prepare.outputs.pip_packages }}
+          PARAMS_NPM_PACKAGES: ${{ needs.prepare.outputs.npm_packages }}
+          PARAMS_GOLANG_MODS: ${{ needs.prepare.outputs.golang_mods }}
+          PARAMS_APT_PACKAGES: ${{ needs.prepare.outputs.apt_packages }}
+          PARAMS_CUSTOM_INSTALL_CMD: ${{ needs.prepare.outputs.custom_install_cmd }}
+          PARAMS_ENABLE_PLAYWRIGHT: ${{ needs.prepare.outputs.enable_playwright }}
+          PARAMS_ENABLE_ORACLE_INSTANTCLIENT: ${{ needs.prepare.outputs.enable_oracle_instantclient }}
+          PARAMS_ENABLE_FE_FRAMEWORK: ${{ needs.prepare.outputs.enable_fe_framework }}
+          PARAMS_DSH_DEFAULT_VERSION: ${{ needs.prepare.outputs.dsh_default_version }}
+          PARAMS_RESOLVED_VERSION: ${{ needs.prepare.outputs.resolved_version }}
+          PARAMS_SIDEBAR_VERSION: ${{ needs.prepare.outputs.sidebar_version }}
+          PARAMS_AUTH_PLUGIN_VERSION: ${{ needs.prepare.outputs.auth_plugin_version }}
+          PARAMS_ALLOW_AUTH_VERSION_EXEMPTION: ${{ needs.prepare.outputs.allow_auth_version_exemption }}
+          PARAMS_PLUGINS_LABEL: ${{ needs.prepare.outputs.plugins_label }}
+          PARAMS_PYTHON_ENABLED: ${{ needs.prepare.outputs.python_enabled }}
+          PARAMS_GO_ENABLED: ${{ needs.prepare.outputs.go_enabled }}
+          PARAMS_BASE_IMAGE: ${{ needs.prepare.outputs.base_image }}
+          PARAMS_ARCHS: ${{ needs.prepare.outputs.archs }}
+          PARAMS_FE_GLOBAL_PACKAGES: ${{ needs.prepare.outputs.fe_global_packages }}
+          PARAMS_IMAGE_NAME: ${{ needs.prepare.outputs.image_name }}
+          PARAMS_DATE: ${{ needs.prepare.outputs.date }}
+          PARAMS_SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+          PARAMS_GIT_TAG: ${{ needs.prepare.outputs.git_tag }}
+        run: bash scripts/dsh-web-builder/scripts/write-workflow-params.sh
+
       - name: 导出离线镜像包
         if: success() && needs.prepare.outputs.release_type == 'artifact'
         env:
@@ -388,6 +486,7 @@ jobs:
           VERIFY_OLD_DOCKER: '1'
           ARTIFACT_NAME: dsh-web-artifact-${{ matrix.arch }}-${{ needs.prepare.outputs.date }}-dsh${{ needs.prepare.outputs.resolved_version }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          WORKFLOW_PARAMS_FILE: ${{ runner.temp }}/workflow-params.json
         run: bash scripts/dsh-web-builder/scripts/pack-artifact.sh
 
       - name: 上传离线镜像包

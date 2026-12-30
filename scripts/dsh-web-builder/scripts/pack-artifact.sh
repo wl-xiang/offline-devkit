@@ -9,7 +9,7 @@
 #        保证旧版本 Docker（内网很常见）也能导入
 #     3. 压缩为 dist/dsh-web-<版本>-linux-<架构>.tgz
 #     4. 生成 dist/load.sh、dist/clear.sh（镜像引用与归档文件名已写死在脚本里）
-#     5. 与 docker-compose.yml、预填好的 .env、README.md 一起打包，并生成 SHA256SUMS
+#     5. 与 docker-compose.yml、预填好的 .env、workflow-params.json、README.md 一起打包，并生成 SHA256SUMS
 #     6. 若设置了 GITHUB_STEP_SUMMARY，写入面向使用者的构建摘要
 #
 # 产物目录结构（即 Artifact zip 解压后的内容）：
@@ -17,6 +17,7 @@
 #   ├── README.md
 #   ├── docker-compose.yml
 #   ├── .env                        # DSH_WEB_IMAGE=dsh-web:<版本>-<架构>，平台已预填
+#   ├── workflow-params.json        # 本次 workflow run 的全部参数（JSON，单独文件）
 #   ├── SHA256SUMS
 #   └── dist/
 #       ├── dsh-web-<版本>-linux-<架构>.tgz
@@ -34,6 +35,7 @@
 #   VERIFY_OLD_DOCKER 1=用 Docker 20.10 容器验证导入；0=跳过（默认 1）
 #   ARTIFACT_NAME Actions 构件名称（仅用于摘要展示，可留空自动推导）
 #   REPO_URL      仓库地址（仅用于摘要中的文档链接，可留空）
+#   WORKFLOW_PARAMS_FILE  本次 workflow run 的参数 JSON 文件（存在时复制到包根目录 workflow-params.json）
 # =============================================================================
 set -euo pipefail
 
@@ -59,6 +61,7 @@ VERIFY_OLD_DOCKER="${VERIFY_OLD_DOCKER:-1}"
 OLD_DOCKER_IMAGE="${OLD_DOCKER_IMAGE:-docker:20.10-dind}"
 ARTIFACT_NAME="${ARTIFACT_NAME:-dsh-web-artifact-${ARCH}-${DATE}-dsh${DSH_VERSION}}"
 REPO_URL="${REPO_URL:-}"
+WORKFLOW_PARAMS_FILE="${WORKFLOW_PARAMS_FILE:-}"
 
 # 版本化镜像引用与归档文件名（load.sh / clear.sh / .env 均使用同一个）
 IMAGE_REF="dsh-web:${DSH_VERSION}-${ARCH}"
@@ -132,6 +135,15 @@ cp "${COMPOSE_FILE}" "${OUT_DIR}/docker-compose.yml"
 sed -e "s|^DSH_WEB_IMAGE=.*|DSH_WEB_IMAGE=${IMAGE_REF}|" \
     -e "s|^DSH_WEB_PLATFORM=.*|DSH_WEB_PLATFORM=linux/${ARCH}|" \
     "${ENV_EXAMPLE}" > "${OUT_DIR}/.env"
+
+# 本次 workflow run 的全部参数（单独文件 workflow-params.json，随离线包一起分发）
+WORKFLOW_PARAMS_TREELINE=""
+if [ -n "${WORKFLOW_PARAMS_FILE}" ]; then
+  [ -f "${WORKFLOW_PARAMS_FILE}" ] || die "找不到 WORKFLOW_PARAMS_FILE：${WORKFLOW_PARAMS_FILE}"
+  cp "${WORKFLOW_PARAMS_FILE}" "${OUT_DIR}/workflow-params.json"
+  WORKFLOW_PARAMS_TREELINE="├── workflow-params.json       # 本次 workflow run 的全部参数（JSON）"
+  log "已写入 workflow 参数文件：${OUT_DIR}/workflow-params.json"
+fi
 
 # ---- 6. dist/load.sh 与 dist/clear.sh（把镜像引用与归档名写死在脚本里）------
 cat > "${work_dir}/load.sh.in" <<'LOAD_EOF'
@@ -217,6 +229,7 @@ cat > "${work_dir}/README.md.in" <<'PKG_README_EOF'
 ├── README.md                  # 本说明
 ├── docker-compose.yml         # 部署用 Compose
 ├── .env                       # 环境变量（已预填镜像与平台，至少修改 DSH_TRUSTED_HOSTS）
+@@WORKFLOW_PARAMS_TREELINE@@
 ├── SHA256SUMS                 # 文件校验和
 └── dist/
     ├── @@TGZ_NAME@@           # 离线镜像归档（docker save，gzip 压缩）
@@ -279,6 +292,7 @@ sed -e "s|@@ARCH@@|${ARCH}|g" \
     -e "s|@@ARTIFACT_NAME@@|${ARTIFACT_NAME}|g" \
     -e "s|@@IMAGE_REF@@|${IMAGE_REF}|g" \
     -e "s|@@TGZ_NAME@@|${TGZ_NAME}|g" \
+    -e "s|@@WORKFLOW_PARAMS_TREELINE@@|${WORKFLOW_PARAMS_TREELINE}|g" \
     "${work_dir}/README.md.in" > "${OUT_DIR}/README.md"
 
 # ---- 8. 校验和（覆盖根目录与 dist/ 下所有文件）-------------------------------
@@ -309,6 +323,9 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "| 镜像引用（name:tag） | \`${IMAGE_REF}\` |"
     echo "| 镜像归档 | \`dist/${TGZ_NAME}\`（${TGZ_SIZE}） |"
     echo "| 解压后总大小 | ${TOTAL_SIZE} |"
+    if [ -n "${WORKFLOW_PARAMS_FILE}" ]; then
+      echo "| 运行参数 | \`workflow-params.json\`（本次 run 全部参数与解析结果） |"
+    fi
     echo "| 校验 | 内置 \`SHA256SUMS\`；已通过 \`docker load\` 回读与 Docker 20.10 导入验证 |"
     echo ""
     echo "#### 📁 包内结构"
@@ -318,6 +335,9 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "├── README.md"
     echo "├── docker-compose.yml"
     echo "├── .env                      # DSH_WEB_IMAGE=${IMAGE_REF}，平台 linux/${ARCH}"
+    if [ -n "${WORKFLOW_PARAMS_FILE}" ]; then
+      echo "├── workflow-params.json      # 本次 workflow run 的全部参数（JSON）"
+    fi
     echo "├── SHA256SUMS"
     echo "└── dist/"
     echo "    ├── ${TGZ_NAME}"

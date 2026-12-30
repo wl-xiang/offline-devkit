@@ -112,7 +112,7 @@ docker compose logs -f
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 / 示例 |
 |---|---|---|---|---|
-| `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`0.4.0-rc.1`、`latest`。默认值 `0.3.0-rc.5` 是两个内置插件均原生声明适配的固定版本；选 `0.4.0-rc.1` 时自动联动 `sidebar@0.37.0`（官方适配 0.4）并对 `auth@0.2.2` 启用官方 `allow-version` 豁免实测；选 `latest` 时先解析 npm latest 实际版本再按版本线映射预检 |
+| `dsh_version` | choice | 是 | `0.3.0-rc.5` | 可选 `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.0-rc.2`、`latest`。默认值 `0.3.0-rc.5` 是两个内置插件均原生声明适配的固定版本；选 `0.4.0-rc.1` / `0.4.0-rc.2` 时自动联动 `sidebar@0.37.0`（官方适配 0.4）并对 `auth@0.2.2` 启用官方 `allow-version` 豁免实测；选 `latest` 时先解析 npm latest 实际版本再按版本线映射预检 |
 | `dsh_extra_plugins` | string | 否 | 空 | 英文逗号分隔，内容即 `dsh plugin --profile web add` 后面的部分。例：`my-plugin@1.2.3`、`pkg-a@1.0.0,git+https://git.example.com/team/pkg-b.git`。不能与内置插件同名；不能使用中文逗号/顿号/换行 |
 | `release_type` | choice | 是 | `ghcr` | `ghcr`：推送到 GitHub Container Registry；`artifact`：导出离线镜像包作为 Actions 构件 |
 | `platforms` | choice | 是 | `linux/amd64` | 下拉单选：`linux/amd64`（仅 AMD64）、`linux/arm64`（仅 ARM64）或 `linux/amd64,linux/arm64`（双平台选项，由 `validate-inputs.sh` 按逗号切分展开为两个平台矩阵） |
@@ -169,6 +169,7 @@ docker compose logs -f
 ├── README.md                  # 离线导入步骤说明
 ├── docker-compose.yml         # 部署用 Compose（与仓库一致）
 ├── .env                       # 已预填 DSH_WEB_IMAGE=<镜像引用> 与 DSH_WEB_PLATFORM=linux/<arch>
+├── workflow-params.json       # 本次 workflow run 的全部参数与解析结果（JSON）
 ├── SHA256SUMS                 # 校验和（含 dist/ 下文件，sha256sum -c SHA256SUMS）
 └── dist/
     ├── dsh-web-<版本>-linux-<arch>.tgz   # 离线镜像归档
@@ -184,9 +185,12 @@ docker compose logs -f
 | `docker-compose.yml` | 部署用 Compose（与仓库一致） |
 | `.env` | 已预填 `DSH_WEB_IMAGE=dsh-web:<版本>-<架构>` 与 `DSH_WEB_PLATFORM=linux/<arch>`，按需改端口、`DSH_TRUSTED_HOSTS` 等 |
 | `README.md` | 离线导入与首次访问步骤说明 |
+| `workflow-params.json` | 本次 workflow run 的全部参数（原始 inputs、规范化参数与解析出的版本/插件等结果），单独文件 |
 | `SHA256SUMS` | 所有文件的校验和（`sha256sum -c SHA256SUMS`） |
 
 离线导入步骤见 2.2 节。
+
+> 每次 workflow run 都会生成 `workflow-params.json`：`release_type=artifact` 时随离线包放在根目录；`release_type=ghcr` 时单独上传为 `dsh-web-workflow-params-<日期>-dsh<版本>` 构件，方便追溯本次构建参数。
 
 > Actions 运行页的 **Summary** 会给出本次构建的参数、产物名称、镜像引用、包内结构与 4 步部署命令；artifact 模式下包内结构与该摘要一致。
 
@@ -473,16 +477,16 @@ ln -s /srv/dsh/workspace ./volumes/workspace
 
 ## 12. 版本适配表与默认值维护
 
-当前版本事实（核实于 2026-12-29）：
+当前版本事实（核实于 2026-12-30）：
 
 | 目标 dsh 线 | `dsh-better-sidebar` | `dsh-web-startup-auth` | 兼容方式 |
 |---|---|---|---|
 | `0.3.x`（默认 `0.3.0-rc.5`） | `0.36.0`（`engines.dsh: >=0.3.0-rc.1 <0.4.0`） | `0.2.2`（`peer: >=0.1.7-rc.1 <0.4.0-0`） | 两者均**原生声明适配** |
-| `0.4.x`（选项 `0.4.0-rc.1`） | `0.37.0`（`engines.dsh: >=0.4.0-rc.1 <0.5.0`，官方 Release 明确标注「DSH 0.4 适配」） | `0.2.2`（`peer` 仍 `<0.4.0-0`，作者 issue #64 未关闭） | sidebar 原生适配 + auth 官方 `allow-version` **豁免实测** |
+| `0.4.x`（选项 `0.4.0-rc.1` / `0.4.0-rc.2`） | `0.37.0`（`engines.dsh: >=0.4.0-rc.1 <0.5.0`，官方 Release 明确标注「DSH 0.4 适配」） | `0.2.2`（`peer` 仍 `<0.4.0-0`，作者 issue #64 未关闭） | sidebar 原生适配 + auth 官方 `allow-version` **豁免实测** |
 
 公共运行时版本：Node.js `26.15.1`（满足 dsh 与 sidebar 0.37.0 的 `^24.22.3 || >=26.13.1`）、Go `1.27.5`、Python `3.13`、pnpm `12.31.0`。
 
-> 关于 auth 0.2.2 在 dsh 0.4 上的说明：截至 2026-12-29，官方仓库 `GDWhisper/dsh-web-startup-auth` 最高版本仍是 `0.2.2`，README 写明当前基线 `0.3.0-rc.5`、超出 `<0.4.0-0` 会被跳过；open issue #64 给出了 dsh 0.4 的 `allow-version` 官方豁免命令。`dsh_version=0.4.0-rc.1` 正是用来实测「豁免后 auth 能否正常挂载、注册、登录、重启」的试验选项，不改动默认的 `0.3.0-rc.5` 稳定组合。
+> 关于 auth 0.2.2 在 dsh 0.4 上的说明：截至 2026-12-29，官方仓库 `GDWhisper/dsh-web-startup-auth` 最高版本仍是 `0.2.2`，README 写明当前基线 `0.3.0-rc.5`、超出 `<0.4.0-0` 会被跳过；open issue #64 给出了 dsh 0.4 的 `allow-version` 官方豁免命令。`dsh_version=0.4.0-rc.1` / `0.4.0-rc.2` 正是用来实测「豁免后 auth 能否正常挂载、注册、登录、重启」的试验选项，不改动默认的 `0.3.0-rc.5` 稳定组合。
 
 **默认值的维护方法**（平时不需要任何自动更新，由维护者手动维护）：
 
