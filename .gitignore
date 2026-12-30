@@ -10,3 +10,4 @@ bundles/
 *.tgz
 .uploads/
 .env
+tmp/

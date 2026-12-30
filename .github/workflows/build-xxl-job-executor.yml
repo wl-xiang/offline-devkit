@@ -1,0 +1,199 @@
+# =============================================================================
+# Build XXL job executor (scripts/xxl-job-executor-builder/ 子项目)
+#
+# 本文件只做编排，具体逻辑全部在 scripts/xxl-job-executor-builder/ 下：
+#   - 输入校验 / 参数表     scripts/xxl-job-executor-builder/lib/params.py
+#   - 上游解析与源码生成    scripts/xxl-job-executor-builder/lib/upstream.py
+#   - 镜像构建与离线包组装  scripts/xxl-job-executor-builder/lib/package.py
+#   - Docker E2E 集成测试   scripts/xxl-job-executor-builder/lib/e2e.py
+#   - 入口                  scripts/xxl-job-executor-builder/main.py
+#
+# 触发方式：手动 workflow_dispatch（Build XXL job executor）。
+# =============================================================================
+name: Build XXL job executor
+
+on:
+  workflow_dispatch:
+    inputs:
+      xxljob_version:
+        description: 'XXL-JOB 上游版本：v3.5.0 = 最新稳定版（上游 tag 3.5.0）；latest = 上游 master 最新 commit（锁定 SHA 构建）'
+        type: choice
+        required: true
+        default: 'v3.5.0'
+        options:
+          - 'v3.5.0'
+          - latest
+      gitea_endpoint:
+        description: 'Gitea 服务地址（写入离线包 .env，例如 http://192.168.1.10:3000 或带路径 https://git.example.com/gitea；勿在末尾拼 /api/v1 也可自动处理）'
+        type: string
+        required: true
+      gitea_token:
+        description: 'Gitea Access Token（仅写入离线包 .env，不进入镜像层；留空时自动使用仓库 Secret GITEA_ACCESS_TOKEN；公开仓库也可留空）'
+        type: string
+        required: false
+        default: ''
+      xxljob_admin_token:
+        description: 'XXL-JOB Admin 的 Executor Access Token（选填，默认 default_token；必须与 Admin 对应执行器组 access_token 一致，3.5+ 强制非空）'
+        type: string
+        required: false
+        default: 'default_token'
+      xxljob_admin_addresses:
+        description: 'XXL-JOB Admin 地址（写入 .env，多个用英文逗号分隔，可带 context path；如 http://host.docker.internal:8080 或 http://admin:8080/xxl-job-admin）'
+        type: string
+        required: false
+        default: 'http://host.docker.internal:8080'
+      xxljob_executor_appname:
+        description: 'Executor AppName（必须与 Admin 执行器组 AppName 一致；规则 ^[a-z][a-z0-9-]*$，长度 4~64）'
+        type: string
+        required: false
+        default: 'xxl-job-executor-python'
+      platforms:
+        description: '目标平台（amd64 / arm64 均在对应原生 Runner 构建，不使用 QEMU 交叉模拟）'
+        type: choice
+        required: true
+        default: 'linux/amd64'
+        options:
+          - 'linux/amd64'
+          - 'linux/arm64'
+          - 'linux/amd64,linux/arm64'
+      executor_port:
+        description: 'Executor 容器内 Netty 监听端口（默认 9999）'
+        type: string
+        required: false
+        default: '9999'
+      executor_host_port:
+        description: '映射到宿主机的端口（默认 9999）'
+        type: string
+        required: false
+        default: '9999'
+      pip_packages:
+        description: '预装额外 Python 包，支持换行或 $ 分隔（如 requests==2.32.3$pandas），安装到镜像 /opt/venv；禁止以 - 开头的 pip 参数'
+        type: string
+        required: false
+        default: ''
+      apt_packages:
+        description: '额外 apt 包名，空格分隔（仅允许小写字母/数字/.+-，如 jq vim），留空不装'
+        type: string
+        required: false
+        default: ''
+      enable_e2e_test:
+        description: '构建后是否在临时 Docker 环境中跑完整 E2E（MySQL + 同版本 Admin + 临时私有 Gitea + load.sh/Compose/clean.sh 全流程验证）'
+        type: boolean
+        required: true
+        default: true
+
+# 同一分支串行执行，不打断正在进行的构建与 E2E
+concurrency:
+  group: build-xxl-job-executor-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: 参数校验与上游版本解析
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version_label: ${{ steps.resolve.outputs.version_label }}
+      maven_version: ${{ steps.resolve.outputs.maven_version }}
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
+      branch_or_tag: ${{ steps.resolve.outputs.branch_or_tag }}
+      java_version: ${{ steps.resolve.outputs.java_version }}
+      platforms_json: ${{ steps.resolve.outputs.platforms_json }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 校验输入并解析上游 commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_XXLJOB_VERSION: ${{ inputs.xxljob_version }}
+          INPUT_GITEA_ENDPOINT: ${{ inputs.gitea_endpoint }}
+          INPUT_GITEA_TOKEN: ${{ inputs.gitea_token }}
+          SECRET_GITEA_TOKEN: ${{ secrets.GITEA_ACCESS_TOKEN }}
+          INPUT_XXLJOB_ADMIN_TOKEN: ${{ inputs.xxljob_admin_token }}
+          INPUT_XXLJOB_ADMIN_ADDRESSES: ${{ inputs.xxljob_admin_addresses }}
+          INPUT_XXLJOB_EXECUTOR_APPNAME: ${{ inputs.xxljob_executor_appname }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_EXECUTOR_PORT: ${{ inputs.executor_port }}
+          INPUT_EXECUTOR_HOST_PORT: ${{ inputs.executor_host_port }}
+          INPUT_PIP_PACKAGES: ${{ inputs.pip_packages }}
+          INPUT_APT_PACKAGES: ${{ inputs.apt_packages }}
+          INPUT_ENABLE_E2E_TEST: ${{ inputs.enable_e2e_test }}
+        run: python3 scripts/xxl-job-executor-builder/main.py resolve --work-root "$GITHUB_WORKSPACE/dist/xxl-job-executor-work"
+
+  build:
+    name: 构建+E2E (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms_json) }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK（供宿主机 Maven 运行单测与编译上游 Admin）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ needs.prepare.outputs.java_version }}
+          cache: maven
+
+      - name: 准备 buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 运行构建器 Python 单元测试（含 workflow 参数同步检查）
+        run: python3 -m unittest discover -s scripts/xxl-job-executor-builder/tests -v
+
+      - name: 构建镜像 + 单测 + 打包离线包 + Docker E2E
+        id: build
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          INPUT_XXLJOB_VERSION: ${{ inputs.xxljob_version }}
+          INPUT_GITEA_ENDPOINT: ${{ inputs.gitea_endpoint }}
+          INPUT_GITEA_TOKEN: ${{ inputs.gitea_token }}
+          SECRET_GITEA_TOKEN: ${{ secrets.GITEA_ACCESS_TOKEN }}
+          INPUT_XXLJOB_ADMIN_TOKEN: ${{ inputs.xxljob_admin_token }}
+          INPUT_XXLJOB_ADMIN_ADDRESSES: ${{ inputs.xxljob_admin_addresses }}
+          INPUT_XXLJOB_EXECUTOR_APPNAME: ${{ inputs.xxljob_executor_appname }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_EXECUTOR_PORT: ${{ inputs.executor_port }}
+          INPUT_EXECUTOR_HOST_PORT: ${{ inputs.executor_host_port }}
+          INPUT_PIP_PACKAGES: ${{ inputs.pip_packages }}
+          INPUT_APT_PACKAGES: ${{ inputs.apt_packages }}
+          INPUT_ENABLE_E2E_TEST: ${{ inputs.enable_e2e_test }}
+        run: python3 scripts/xxl-job-executor-builder/main.py build --platform "$PLATFORM" --work-root "$GITHUB_WORKSPACE/dist/xxl-job-executor-work"
+
+      - name: 上传 E2E 失败诊断日志（已脱敏）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-diagnostics-${{ matrix.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
+          path: dist/xxl-job-executor-work/work-${{ matrix.platform == 'linux/arm64' && 'linux-arm64' || 'linux-amd64' }}/diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: true
+
+      - name: 上传离线部署包 Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.artifact_name }}
+          path: ${{ steps.build.outputs.bundle_dir }}
+          retention-days: 14
+          if-no-files-found: error
+          # 必须包含 .env / .env.example / .dockerignore / src/.gitignore 等隐藏文件
+          include-hidden-files: true
+          compression-level: 1

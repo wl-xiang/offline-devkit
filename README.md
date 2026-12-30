@@ -19,6 +19,7 @@
 | [Npm Download](.github/workflows/npm_download.yml) | 下载 npm 包及全部子依赖，生成离线安装清单 | `npm_packages`（顶层 `packages/`） | [docs/npm-download.md](docs/npm-download.md) |
 | [Build DevContainer](.github/workflows/build-devcontainer.yml) | 构建离线开发环境 / 运行镜像（Python / Go / Node、nginx、数据库、Playwright、Oracle、Vue / React 预设等） | `<image_prefix>_devcontainer_<架构>_<时间戳>.zip` | [docs/offline-devcontainer.md](docs/offline-devcontainer.md) |
 | [Build DSH Web Image](.github/workflows/build-dsh-web.yml) | 构建 DeepSeek Harness（dsh）Web Docker 镜像，支持公网暴露 + 强制登录鉴权 | GHCR 镜像，或离线镜像包 Artifact | [docs/build-dsh-web.md](docs/build-dsh-web.md) |
+| [Build XXL job executor](.github/workflows/build-xxl-job-executor.yml) | 构建对接 Gitea（`pythonTask` 拉 zip 解压执行脚本）的 XXL-JOB 3.5 适配版 Executor，支持 Admin Access Token，含完整 Docker E2E | `XXL Job Executor-<版本>-linux-<架构>.tgz` 离线镜像包（Dockerfile、Compose、`src/`、`load.sh`、`clean.sh` 等） | [docs/build-xxl-job-executor.md](docs/build-xxl-job-executor.md) |
 | [Generate Software Installer](.github/workflows/generate_software_installer.yml) | 为 Zed / WindTerm 生成 Linux 安装器套件（安装脚本、桌面菜单、图标、MIME） | `<app>-installer-<platform>-<semver>` | [docs/generate-software-installer.md](docs/generate-software-installer.md) |
 | [IDE Remote Server Download](.github/workflows/ide_remote_server_download.yml) | 离线下载 Zed / VS Code / Winc / OpenIDEA 远程开发 Server，并整理为客户端可识别的文件名 / 目录结构 | `zed-remote-server-*` / `vscode-remote-server-*` / `winc-remote-server-*` / `openidea-remote-server-*` | [docs/ide-remote-server-download.md](docs/ide-remote-server-download.md) |
 | [Clean Workflow Run History](.github/workflows/cleanup-run-history.yml) | 按保留条数或保留天数清理 Actions 运行记录（支持预演） | 无 | [docs/cleanup-run-history.md](docs/cleanup-run-history.md) |
@@ -32,7 +33,8 @@
 - pip / npm 离线包：[docs/pip-download.md](docs/pip-download.md)、[docs/npm-download.md](docs/npm-download.md)
 - 离线 DevContainer：[docs/offline-devcontainer.md](docs/offline-devcontainer.md)
 - DSH Web 镜像：[docs/build-dsh-web.md](docs/build-dsh-web.md)；部署、备份升级、反向代理与排障见 [scripts/dsh-web-builder/README.md](scripts/dsh-web-builder/README.md)
-- 本地构建工具：[scripts/devcontainer-builder/README.md](scripts/devcontainer-builder/README.md)、[scripts/dsh-web-builder/README.md](scripts/dsh-web-builder/README.md)
+- XXL-JOB Gitea 定制 Executor（`pythonTask`）：[docs/build-xxl-job-executor.md](docs/build-xxl-job-executor.md)；构建器实现与本机测试见 [scripts/xxl-job-executor-builder/README.md](scripts/xxl-job-executor-builder/README.md)
+- 本地构建工具：[scripts/devcontainer-builder/README.md](scripts/devcontainer-builder/README.md)、[scripts/dsh-web-builder/README.md](scripts/dsh-web-builder/README.md)、[scripts/xxl-job-executor-builder/README.md](scripts/xxl-job-executor-builder/README.md)
 
 ## 本地运行（可选）
 
@@ -50,13 +52,14 @@ bash scripts/dsh-web-builder/build.sh
 
 ```text
 .
-├── .github/workflows/           # 7 个 Actions 工作流
+├── .github/workflows/           # 8 个 Actions 工作流
 ├── docs/                        # 文档：各 Action 详情、平台资料与文档索引
 ├── scripts/
 │   ├── pip/                     # pip 离线下载脚本与默认 requirements
 │   ├── npm/                     # npm 离线打包脚本、配置与模板
 │   ├── devcontainer-builder/    # 离线 DevContainer 构建工具（参数、模板、渲染）
-│   └── dsh-web-builder/         # DSH Web 镜像构建与部署（Dockerfile、compose、脚本、文档）
+│   ├── dsh-web-builder/         # DSH Web 镜像构建与部署（Dockerfile、compose、脚本、文档）
+│   └── xxl-job-executor-builder/# XXL-JOB Gitea Python Executor 构建、Docker E2E 与离线打包
 ├── AGENTS.md                    # AI Agent 协作约定
 └── README.md
 ```
