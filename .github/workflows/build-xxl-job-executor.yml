@@ -143,11 +143,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: 安装 JDK（供宿主机 Maven 运行单测与编译上游 Admin）
-        uses: actions/setup-java@v4
+        # 不启用 cache: maven：本仓库无 checkout 内 pom.xml（构建时生成到 dist/），且 Docker buildx 用自身 cache mount。
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ needs.prepare.outputs.java_version }}
-          cache: maven
 
       - name: 准备 buildx
         uses: docker/setup-buildx-action@v3
