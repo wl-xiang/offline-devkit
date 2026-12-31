@@ -219,19 +219,47 @@ class E2E:
     # ----- Command helpers -----
     def run(self, cmd: List[str], env: dict, expect_rc: Optional[int] = 0, timeout: int = 180, cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
         log("$ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
-        try:
-            p = subprocess.run(
+        # Redirect stdout/stderr to a REAL log file, never PIPE: herdr-core commands can spawn
+        # long-lived background daemons (serve/holder) that inherit pipe handles on Windows, which
+        # makes subprocess.PIPE-based communicate() block forever even after the direct child exits.
+        log_dir = self.base / "cmd-logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self._log_seq = getattr(self, "_log_seq", 0) + 1
+        out_path = log_dir / f"cmd-{self._log_seq:04d}.out"
+        err_path = log_dir / f"cmd-{self._log_seq:04d}.err"
+        proc: Optional[subprocess.Popen] = None
+        with open(out_path, "w+b") as out_fh, open(err_path, "w+b") as err_fh:
+            proc = subprocess.Popen(
                 [str(c) for c in cmd],
                 env=env,
                 cwd=str(cwd) if cwd else None,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                stdout=out_fh,
+                stderr=err_fh,
             )
-        except subprocess.TimeoutExpired as exc:
-            fail(f"Command timed out after {timeout}s: {cmd}\npartial stdout: {exc.stdout}")
+            try:
+                rc = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                log(f"Command timed out after {timeout}s, killing process tree: {cmd}")
+                if self.is_windows:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                else:
+                    import signal
+
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                try:
+                    proc.wait(timeout=15)
+                except Exception:
+                    pass
+        stdout_text = out_path.read_text(encoding="utf-8", errors="replace")
+        stderr_text = err_path.read_text(encoding="utf-8", errors="replace")
+        p = subprocess.CompletedProcess([str(c) for c in cmd], rc, stdout=stdout_text, stderr=stderr_text)
         if expect_rc is not None and p.returncode != expect_rc:
             fail(
                 f"Command failed rc={p.returncode} (expected {expect_rc}): {cmd}\n"
@@ -880,7 +908,10 @@ class E2E:
         env = self.base_core_env()
         if stop_bin is not None and stop_bin.is_file():
             try:
-                subprocess.run([str(stop_bin), "server", "stop"], env=env, capture_output=True, timeout=30)
+                subprocess.run(
+                    [str(stop_bin), "server", "stop"], env=env, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                )
             except Exception as exc:
                 log(f"server stop returned exception (ignored in cleanup): {exc}")
         time.sleep(1.5)

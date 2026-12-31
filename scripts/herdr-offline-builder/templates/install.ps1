@@ -55,10 +55,19 @@ function Invoke-Native([string]$FilePath, [string[]]$Arguments, [string]$Working
         $argLine = (@($Arguments | ForEach-Object { Quote-WinArg ([string]$_) }) -join ' ')
         $workDir = $WorkingDirectory
         if ([string]::IsNullOrWhiteSpace($workDir)) { $workDir = (Get-Location).Path }
+        # Do NOT pass -Wait to Start-Process: on Windows PowerShell 5.1 -Wait also waits for child
+        # daemons spawned by the target (e.g. herdr-core serve), which never exit. Instead hold the
+        # process handle and call WaitForExit(timeout) on the direct child only.
         $proc = Start-Process -FilePath $FilePath -ArgumentList $argLine -WorkingDirectory $workDir `
-            -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-        $null = $proc.Handle
-        $proc.WaitForExit()
+            -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $procHandle = $proc.Handle
+        $exited = $proc.WaitForExit(90000)
+        if (-not $exited) {
+            try { $proc.Kill() } catch {}
+            $errTail = ""
+            try { $errTail = [System.IO.File]::ReadAllText($errFile) } catch {}
+            throw "命令执行超时(90s)，已中止: $FilePath $argLine $errTail"
+        }
         $code = $proc.ExitCode
         $stdout = [System.IO.File]::ReadAllText($outFile)
         $stderr = [System.IO.File]::ReadAllText($errFile)
