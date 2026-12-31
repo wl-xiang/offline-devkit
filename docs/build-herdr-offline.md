@@ -180,7 +180,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Force
 - **Q：Actions 列表里找不到 `Build Herdr Offline Installer`？**
   - GitHub 只有在默认分支（`master`）存在 `.github/workflows/build-herdr-offline.yml` 后才会在 Actions 页面注册该工作流。合并到 `master` 后即可手动触发；后续指定分支测试可用 `gh workflow run build-herdr-offline.yml --ref <分支> -f platform=...`。
 - **Q：为什么构建产物必须是 `herdr-offline-...` 而不是 `herdr-stage-...`？**
-  - `herdr-stage-<run_id>-<attempt>` 是工作流内部传给原生 E2E Runner 的 1 天短期暂存包，仅供测试下载。请下载以 `herdr-offline-` 开头的正式产物——它保证已在对应平台原生机器上完成真实安装与升级测试。
+  - `herdr-stage-<run_id>-<attempt>` 是工作流内部传给原生 E2E Runner 的 1 天短期暂存包，仅供测试下载；E2E 通过并上传正式产物后会自动删除，因此成功运行通常只会看到以 `herdr-offline-` 开头的正式产物——它保证已在对应平台原生机器上完成真实安装与升级测试。
 - **Q：为什么 Linux 包不用 `.deb` / `.rpm`？**
   - 上游官方直接发布免安装 `tar.gz`，不绑定特定发行版打包格式。`tar.gz` + `install.sh` 可在 Ubuntu / Debian 等满足 glibc 要求的发行版通用安装，也能在用户目录免 `sudo` 原地升级。
 - **Q：内网机器有 `hc` 命令（比如安装了 herbstclient 窗口管理器）会冲突吗？**

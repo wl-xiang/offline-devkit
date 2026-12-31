@@ -105,11 +105,11 @@ Linux glibc 版本通过纯 Python 正则扫描 ELF 字节中的 `GLIBC_(\d+\.\d
 1. `build`（`ubuntu-24.04`）：
    - 先跑 `python3 scripts/herdr-offline-builder/main.py test`（单元测试 + Linux stub 真实脚本行为测试）；
    - 执行 `main.py build --platform "${{ inputs.platform }}" --out dist`；
-   - 把 `dist/bundle` 上传为**短期内部暂存 Artifact**（名称 `herdr-stage-<run_id>-<attempt>`，`retention-days: 1`），暂存包不作为正式交付产物。
+   - 把 `dist/bundle` 上传为**短期内部暂存 Artifact**（名称 `herdr-stage-<run_id>-<attempt>`，`retention-days: 1`），暂存包不作为正式交付产物；E2E 通过并上传正式产物后会被自动删除，Actions 页面不会出现重复的 Artifact。
 2. `e2e`（`needs: build`，`runs-on` 来自构建输出的 `runner_label`）：
    - 下载暂存 Artifact 到 **`e2e bundle`（故意带空格的路径）**，覆盖空格路径下的引号转义；
    - 运行 `python scripts/herdr-offline-builder/e2e.py --artifact-dir "e2e bundle"`；
-   - **只有 E2E 通过后才上传正式命名的 Artifact** `herdr-offline-<platform>-<app_version>`（`retention-days: 14`）。因此 Actions 页面能下载到的正式产物必然是在对应 CPU 架构/操作系统上完整跑通安装与升级的包。
+   - **只有 E2E 通过后才上传正式命名的 Artifact** `herdr-offline-<platform>-<app_version>`（`retention-days: 14`），随后调用 GitHub API 删除暂存 Artifact，确保 Actions 页面最终只保留一份正式产物。因此下载到的正式产物必然是在对应 CPU 架构/操作系统上完整跑通安装与升级的包。
 
 `e2e.py` 验证内容（全程安装器子进程网络毒化：`HERDR_RELEASES_URL=http://127.0.0.1:9` 且代理指向 `127.0.0.1:9`，只有预下载旧版前置包用普通网络）：
 
