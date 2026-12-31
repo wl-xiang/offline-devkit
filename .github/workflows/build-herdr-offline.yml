@@ -1,0 +1,111 @@
+# =============================================================================
+# Build Herdr Offline Installer (scripts/herdr-offline-builder/ 子项目)
+#
+# 本文件只做薄编排，所有构建、校验、升级与端到端测试逻辑都在 scripts/herdr-offline-builder/：
+#   - 上游清单解析 / Core 协议匹配 / 下载哈希校验  herdr_builder/upstream.py
+#   - 离线包组装与脚本模板                        herdr_builder/package.py、templates/
+#   - 构建入口（含单元与脚本行为测试）              main.py
+#   - 原生平台真实二进制端到端测试                 e2e.py
+#
+# 触发方式：手动 workflow_dispatch（Build Herdr Offline Installer），仅 1 个参数 platform。
+# 只有在对应平台原生 Runner 上通过 e2e job 后，才上传正式发布名 Artifact。
+# =============================================================================
+name: Build Herdr Offline Installer
+
+run-name: Build Herdr Offline (${{ inputs.platform }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: '目标离线 PC 平台（linux-amd64 为 Ubuntu 22.04 / glibc 2.35+ 基线；windows-amd64 为 64 位 Windows 10/11 / Server）'
+        type: choice
+        required: true
+        default: 'linux-amd64'
+        options:
+          - 'linux-amd64'
+          - 'linux-arm64'
+          - 'windows-amd64'
+
+concurrency:
+  group: build-herdr-offline-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build offline bundle (${{ inputs.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact_name: ${{ steps.build.outputs.artifact_name }}
+      runner_label: ${{ steps.build.outputs.runner_label }}
+      internal_artifact: ${{ steps.meta.outputs.internal_artifact }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run unit and script-behavior tests
+        shell: bash
+        run: python3 scripts/herdr-offline-builder/main.py test
+
+      - name: Resolve latest Herdr App + compatible herdr-core and build offline bundle
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/herdr-offline-builder/main.py build --platform "${{ inputs.platform }}" --out dist
+
+      - name: Compute staging artifact name
+        id: meta
+        shell: bash
+        run: echo "internal_artifact=herdr-stage-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload staging bundle for native E2E (not a release artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.internal_artifact }}
+          path: dist/bundle
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  e2e:
+    name: Native E2E (${{ needs.build.outputs.runner_label }})
+    needs: build
+    runs-on: ${{ needs.build.outputs.runner_label }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download staging bundle (path intentionally contains spaces)
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.internal_artifact }}
+          path: e2e bundle
+
+      - name: Run real offline upgrade / idempotency / uninstall E2E
+        shell: bash
+        run: python scripts/herdr-offline-builder/e2e.py --artifact-dir "e2e bundle"
+
+      - name: Upload verified offline installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: e2e bundle
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
