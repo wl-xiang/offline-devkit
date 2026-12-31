@@ -33,6 +33,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   build:
@@ -43,6 +44,7 @@ jobs:
       artifact_name: ${{ steps.build.outputs.artifact_name }}
       runner_label: ${{ steps.build.outputs.runner_label }}
       internal_artifact: ${{ steps.meta.outputs.internal_artifact }}
+      internal_artifact_id: ${{ steps.internal_upload.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,6 +71,7 @@ jobs:
         run: echo "internal_artifact=herdr-stage-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload staging bundle for native E2E (not a release artifact)
+        id: internal_upload
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.meta.outputs.internal_artifact }}
@@ -109,3 +112,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Delete staging artifact to avoid duplicate Artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.internal_artifact_id }}
+        run: |
+          set -euo pipefail
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}"
+          echo "已删除暂存 Artifact（id=${ARTIFACT_ID}），仅保留正式产物。"
