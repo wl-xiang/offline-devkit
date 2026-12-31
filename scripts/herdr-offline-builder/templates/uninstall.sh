@@ -49,7 +49,9 @@ DESKTOP_FILE="$DATA_HOME/applications/herdr-app.desktop"
 ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/herdr-app.svg"
 
 case "$APP_DIR" in /*) ;; *) die "App 目录必须为绝对路径: $APP_DIR" ;; esac
-[ "$APP_DIR" != "/" ] && [ "$APP_DIR" != "$HOME" ] || die "拒绝删除危险目录: $APP_DIR"
+if [ "$APP_DIR" = "/" ] || [ "$APP_DIR" = "$HOME" ]; then
+    die "拒绝删除危险目录: $APP_DIR"
+fi
 
 if [ -L "$BIN_LINK" ]; then
     target="$(readlink "$BIN_LINK" || true)"

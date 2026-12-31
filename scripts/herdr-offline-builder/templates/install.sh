@@ -247,7 +247,9 @@ for checked_dir in "$APP_DIR" "$CORE_DIR"; do
         *) die "安装目录必须是绝对路径，收到: $checked_dir" ;;
     esac
 done
-[ "$APP_DIR" != "/" ] && [ "$APP_DIR" != "$HOME" ] || die "拒绝把根目录或 HOME 作为 App 安装目录: $APP_DIR"
+if [ "$APP_DIR" = "/" ] || [ "$APP_DIR" = "$HOME" ]; then
+    die "拒绝把根目录或 HOME 作为 App 安装目录: $APP_DIR"
+fi
 [ "$CORE_DIR" != "/" ] || die "拒绝把根目录作为核心安装目录"
 
 # 1. Integrity verification before touching anything on the machine.

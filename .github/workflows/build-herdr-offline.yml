@@ -78,7 +78,7 @@ jobs:
           compression-level: 0
 
   e2e:
-    name: Native E2E (${{ needs.build.outputs.runner_label }})
+    name: Native E2E
     needs: build
     runs-on: ${{ needs.build.outputs.runner_label }}
     timeout-minutes: 30
