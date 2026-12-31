@@ -1005,6 +1005,13 @@ class E2E:
 
 
 def main(argv=None) -> int:
+    # Windows Git Bash pipes default Python stdout/stderr to cp1252; force UTF-8 for Chinese summaries.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Native E2E for a Herdr offline bundle directory")
     parser.add_argument("--artifact-dir", required=True, help="Directory containing extracted artifact contents")
     parser.add_argument("--work-dir", default=None, help="Optional temp workspace root")
